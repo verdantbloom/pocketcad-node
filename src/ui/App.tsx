@@ -1,0 +1,315 @@
+import { signal } from '@preact/signals';
+import type { ComponentChildren } from 'preact';
+import { useEffect, useRef } from 'preact/hooks';
+import { chooseFile, exportStl, save, startNew } from '../app/files.ts';
+import { geometry } from '../app/geometry.ts';
+import { changed, doc, notice, renameDocument } from '../app/store.ts';
+import { FeatureList } from './FeatureList.tsx';
+import { short } from './format.ts';
+import { PropertyPanel } from './PropertyPanel.tsx';
+import { S } from './strings.ts';
+
+type ViewName = keyof typeof S.views;
+
+/** What the interface can ask of the 3D view. */
+export interface ViewCommands {
+  element: HTMLElement;
+  gridStep: number;
+  fit(): void;
+  setView(view: ViewName): void;
+  setPerspective(on: boolean): void;
+}
+
+const dialog = signal<'none' | 'help' | 'about'>('none');
+const perspective = signal(false);
+/** On a phone, which panel is slid up over the view. */
+const sheet = signal<'none' | 'features' | 'properties'>('none');
+
+const VIEW_KEYS: Record<string, ViewName> = {
+  '0': 'iso',
+  '1': 'front',
+  '2': 'back',
+  '3': 'left',
+  '4': 'right',
+  '5': 'top',
+  '6': 'bottom',
+};
+
+export function handleKeys(view: ViewCommands | undefined): void {
+  window.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+      const action = { s: save, o: chooseFile }[e.key.toLowerCase()];
+      if (!action) return;
+      e.preventDefault();
+      // Leaving the field applies what was typed, so that a save includes it.
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      action();
+      return;
+    }
+    if (e.altKey || (e.target as Element).closest?.('input, textarea, select, dialog')) return;
+    if (e.key === '?') dialog.value = 'help';
+    else if (e.key === 'f' || e.key === 'F') view?.fit();
+    else if (VIEW_KEYS[e.key]) view?.setView(VIEW_KEYS[e.key]);
+  });
+}
+
+function Toolbar(props: { view?: ViewCommands }) {
+  const { view } = props;
+  const g = geometry.value;
+  const canExport = g.state === 'ready' && !g.busy && !!g.rebuild?.result;
+  return (
+    <header class="toolbar">
+      <button type="button" onClick={startNew}>
+        {S.fileNew}
+      </button>
+      <button type="button" onClick={chooseFile}>
+        {S.fileOpen}
+      </button>
+      <button type="button" onClick={save}>
+        {S.fileSave}
+      </button>
+      <button type="button" disabled={!canExport} onClick={() => void exportStl()}>
+        {S.exportStl}
+      </button>
+      <input
+        class="name"
+        aria-label={S.documentName}
+        value={doc.value.name ?? ''}
+        onChange={(e) => renameDocument(e.currentTarget.value)}
+      />
+      {changed.value && <span class="changed" title="Not saved" aria-label="Not saved" role="img" />}
+      <span class="space" />
+      {view && (
+        <>
+          <button type="button" onClick={() => view.fit()}>
+            {S.fit}
+          </button>
+          <select
+            aria-label={S.view}
+            value=""
+            onChange={(e) => {
+              view.setView(e.currentTarget.value as ViewName);
+              e.currentTarget.value = '';
+            }}
+          >
+            <option value="" disabled>
+              {S.view}
+            </option>
+            {Object.entries(S.views).map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            aria-pressed={perspective.value}
+            onClick={() => {
+              perspective.value = !perspective.value;
+              view.setPerspective(perspective.value);
+            }}
+          >
+            {S.perspective}
+          </button>
+        </>
+      )}
+      <button
+        type="button"
+        onClick={() => {
+          dialog.value = 'help';
+        }}
+      >
+        {S.help}
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          dialog.value = 'about';
+        }}
+      >
+        {S.about}
+      </button>
+    </header>
+  );
+}
+
+function StatusBar(props: { view?: ViewCommands }) {
+  const g = geometry.value;
+  let content: ComponentChildren;
+  if (g.state === 'loading') content = S.loading;
+  else if (g.state === 'failed') content = <span class="error">{g.message}</span>;
+  else if (!g.rebuild?.result) content = g.busy ? S.rebuilding : S.noResult;
+  else {
+    const { volume, bbox, triangles } = g.rebuild.result;
+    const size = bbox[1].map((c, k) => short(c - bbox[0][k])).join(' × ');
+    content = (
+      <>
+        <span>
+          {S.volume} <b data-testid="volume">{short(volume, 10)}</b> mm³
+        </span>
+        <span>
+          {S.bounds} <b data-testid="size">{size}</b> mm
+        </span>
+        <span>
+          {S.triangles} <b>{triangles}</b>
+        </span>
+        {props.view && (
+          <span>
+            {S.grid} <b>{short(props.view.gridStep)}</b> mm
+          </span>
+        )}
+        <span class="space" />
+        <span>
+          {g.busy ? S.rebuilding : `${S.kernel}. ${S.rebuilt} ${g.rebuild.milliseconds.toFixed(1)} ms`}
+        </span>
+      </>
+    );
+  }
+  const busy = g.state === 'loading' || (g.state === 'ready' && g.busy);
+  return (
+    <footer class="status" data-testid="status" data-busy={busy}>
+      {content}
+    </footer>
+  );
+}
+
+/** Problems with the model, and messages about files, over the view. */
+function Messages() {
+  const g = geometry.value;
+  const problems = g.state === 'ready' && !g.busy ? (g.rebuild?.diagnostics ?? []) : [];
+  const n = notice.value;
+  return (
+    <div class="messages">
+      {n && (
+        <div class="message" role="alert" data-testid="notice">
+          <button
+            type="button"
+            class="small"
+            aria-label={S.close}
+            onClick={() => {
+              notice.value = undefined;
+            }}
+          >
+            ×
+          </button>
+          <strong>{n.title}</strong>
+          <ul>
+            {n.lines.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {problems.length > 0 && (
+        <div class="message" role="alert" data-testid="problems">
+          {problems.map((d) => (
+            <p key={d.message}>{d.message}</p>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Dialog() {
+  const ref = useRef<HTMLDialogElement>(null);
+  const which = dialog.value;
+  useEffect(() => {
+    if (which === 'none') ref.current?.close();
+    else if (!ref.current?.open) ref.current?.showModal();
+  }, [which]);
+  return (
+    <dialog
+      ref={ref}
+      aria-label={which === 'help' ? S.help : S.about}
+      onClose={() => {
+        dialog.value = 'none';
+      }}
+    >
+      {which === 'help' && (
+        <>
+          <h2>{S.help}</h2>
+          <table>
+            <tbody>
+              {S.helpRows.map(([what, how]) => (
+                <tr key={what}>
+                  <th scope="row">{what}</th>
+                  <td>{how}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
+      {which === 'about' && (
+        <>
+          <h2>pocketcad</h2>
+          <p>{S.aboutText}</p>
+          <p>{S.aboutLicence}</p>
+          <p>
+            <a href="licenses/index.html" target="_blank" rel="noreferrer">
+              {S.aboutThirdParty}
+            </a>
+          </p>
+        </>
+      )}
+      <form method="dialog">
+        <button type="submit">{S.close}</button>
+      </form>
+    </dialog>
+  );
+}
+
+function ViewHost(props: { view?: ViewCommands }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const { view } = props;
+  useEffect(() => {
+    if (view) ref.current?.append(view.element);
+  }, [view]);
+  return (
+    <div class="view" ref={ref}>
+      {!view && <p class="no-view">{S.noWebgl}</p>}
+    </div>
+  );
+}
+
+function SheetTab(props: { name: 'features' | 'properties' }) {
+  const { name } = props;
+  return (
+    <button
+      type="button"
+      aria-pressed={sheet.value === name}
+      onClick={() => {
+        sheet.value = sheet.value === name ? 'none' : name;
+      }}
+    >
+      {S[name]}
+    </button>
+  );
+}
+
+export function App(props: { view?: ViewCommands }) {
+  return (
+    <div class="app" data-sheet={sheet.value}>
+      <Toolbar view={props.view} />
+      <section class="panel left" aria-label={S.features}>
+        <h2>{S.features}</h2>
+        <FeatureList />
+      </section>
+      <main>
+        <ViewHost view={props.view} />
+        <Messages />
+      </main>
+      <section class="panel right" aria-label={S.properties}>
+        <h2>{S.properties}</h2>
+        <PropertyPanel />
+      </section>
+      <nav class="tabs">
+        <SheetTab name="features" />
+        <SheetTab name="properties" />
+      </nav>
+      <StatusBar view={props.view} />
+      <Dialog />
+    </div>
+  );
+}

@@ -1,0 +1,120 @@
+import type { Vec3 } from '../core/doc/types.ts';
+
+/** What the pointer handling needs from the view. Positions are CSS pixels inside the element. */
+export interface ControlTarget {
+  /** Point on the model under the pointer, if there is one. */
+  hit(x: number, y: number): Vec3 | undefined;
+  /** Pivot for turning when nothing is under the pointer. */
+  centre(): Vec3;
+  orbit(dx: number, dy: number, pivot: Vec3): void;
+  pan(dx: number, dy: number): void;
+  zoom(factor: number, x: number, y: number): void;
+  fit(): void;
+}
+
+interface Pointer {
+  x: number;
+  y: number;
+}
+
+const MOUSE_SLOP = 4;
+const TOUCH_SLOP = 10;
+const DOUBLE_MS = 350;
+const DOUBLE_DISTANCE = 30;
+
+/**
+ * Mouse: drag turns, Shift or Ctrl with a drag moves, the wheel zooms to the pointer, a double middle click
+ * fits. Touch: one finger turns, two fingers move and pinch, a double tap on empty space fits.
+ */
+export function attachControls(el: HTMLElement, view: ControlTarget): void {
+  const pointers = new Map<number, Pointer>();
+  let start: Pointer = { x: 0, y: 0 };
+  let drag: 'none' | 'waiting' | 'orbit' | 'pan' | 'pinch' = 'none';
+  let pivot: Vec3 = [0, 0, 0];
+  let lastTap = { time: -Infinity, x: 0, y: 0 };
+
+  const at = (e: PointerEvent | WheelEvent): Pointer => {
+    const r = el.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+  const pinch = () => {
+    const [a, b] = [...pointers.values()];
+    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, gap: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)) };
+  };
+
+  el.addEventListener('pointerdown', (e) => {
+    if (pointers.size >= 2) return;
+    el.setPointerCapture(e.pointerId);
+    const p = at(e);
+    pointers.set(e.pointerId, p);
+    if (pointers.size === 2) {
+      drag = 'pinch';
+      return;
+    }
+    drag = 'waiting';
+    start = p;
+  });
+
+  el.addEventListener('pointermove', (e) => {
+    const previous = pointers.get(e.pointerId);
+    if (!previous) return;
+    const p = at(e);
+    if (drag === 'pinch' && pointers.size === 2) {
+      const before = pinch();
+      pointers.set(e.pointerId, p);
+      const after = pinch();
+      view.pan(after.x - before.x, after.y - before.y);
+      view.zoom(before.gap / after.gap, after.x, after.y);
+      return;
+    }
+    if (drag === 'waiting') {
+      const slop = e.pointerType === 'mouse' ? MOUSE_SLOP : TOUCH_SLOP;
+      if (Math.hypot(p.x - start.x, p.y - start.y) < slop) return;
+      drag = e.shiftKey || e.ctrlKey ? 'pan' : 'orbit';
+      if (drag === 'orbit') pivot = view.hit(start.x, start.y) ?? view.centre();
+    }
+    if (drag === 'orbit') view.orbit(p.x - previous.x, p.y - previous.y, pivot);
+    else if (drag === 'pan') view.pan(p.x - previous.x, p.y - previous.y);
+    pointers.set(e.pointerId, p);
+  });
+
+  const release = (e: PointerEvent) => {
+    if (!pointers.delete(e.pointerId)) return;
+    if (drag === 'waiting' && e.type === 'pointerup') tap(e);
+    drag = 'none';
+    // The finger that stays down after a pinch goes on turning the model.
+    const [rest] = pointers.values();
+    if (rest) {
+      drag = 'waiting';
+      start = rest;
+    }
+  };
+  el.addEventListener('pointerup', release);
+  el.addEventListener('pointercancel', release);
+
+  function tap(e: PointerEvent): void {
+    const middle = e.pointerType === 'mouse' && e.button === 1;
+    if (e.pointerType === 'mouse' && !middle) return;
+    const p = at(e);
+    const near = Math.hypot(p.x - lastTap.x, p.y - lastTap.y) < DOUBLE_DISTANCE;
+    const isDouble = near && e.timeStamp - lastTap.time < DOUBLE_MS;
+    lastTap = isDouble ? { time: -Infinity, x: 0, y: 0 } : { time: e.timeStamp, ...p };
+    if (isDouble && (middle || !view.hit(p.x, p.y))) view.fit();
+  }
+
+  el.addEventListener(
+    'wheel',
+    (e) => {
+      e.preventDefault();
+      const pixels = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1);
+      const p = at(e);
+      view.zoom(Math.exp(Math.max(-400, Math.min(400, pixels)) * 0.0015), p.x, p.y);
+    },
+    { passive: false },
+  );
+  // Without these the middle button starts autoscroll and the right button opens a menu over the drag.
+  el.addEventListener('mousedown', (e) => {
+    if (e.button === 1) e.preventDefault();
+  });
+  el.addEventListener('contextmenu', (e) => e.preventDefault());
+}
