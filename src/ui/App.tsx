@@ -24,6 +24,7 @@ import { ChoiceBar, RefusalMessage, ToolBar } from './sketch/Bars.tsx';
 import { Drawing } from './sketch/Drawing.tsx';
 import { SketchPanel } from './sketch/Panel.tsx';
 import { sketchPointer } from './sketch/pointer.ts';
+import { stepOf } from './sketch/screen.ts';
 import { S } from './strings.ts';
 import { picture, type ViewCommands, type ViewName } from './view.ts';
 
@@ -165,6 +166,7 @@ function Toolbar(props: { view?: ViewCommands }) {
           </button>
           <select
             aria-label={S.view}
+            disabled={!!activeSketch.value}
             value=""
             onChange={(e) => {
               view.setView(e.currentTarget.value as ViewName);
@@ -183,6 +185,7 @@ function Toolbar(props: { view?: ViewCommands }) {
           <button
             type="button"
             aria-pressed={perspective.value}
+            disabled={!!activeSketch.value}
             onClick={() => {
               perspective.value = !perspective.value;
               view.setPerspective(perspective.value);
@@ -237,7 +240,7 @@ function StatusBar(props: { view?: ViewCommands }) {
         </span>
         {props.view && (
           <span>
-            {S.grid} <b>{short(props.view.gridStep)}</b> mm
+            {S.grid} <b>{short(picture.value ? stepOf(picture.value) : props.view.gridStep)}</b> mm
           </span>
         )}
         <span class="space" />

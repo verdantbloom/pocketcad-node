@@ -225,6 +225,78 @@ test('without the feedback files the app works and says what is missing', async 
   await expect(page.getByTestId('notice')).toContainText('The feedback form did not load');
 });
 
+test('names of steps and of sketch parts stay out of the picture and the report', async ({ page }, info) => {
+  const reports = await start(page);
+  const P = (id: string, x: number, y: number) => ({ id, type: 'point', x, y });
+  const secret = {
+    ...DOCUMENT,
+    version: 2,
+    requires: ['sketch'],
+    features: [
+      DOCUMENT.features[0],
+      {
+        id: 'SecretSketch',
+        type: 'sketch',
+        plane: 'XY',
+        entities: [
+          P('SecretA', 0, 0),
+          P('SecretB', 50, 0),
+          { id: 'SecretLine', type: 'line', a: 'SecretA', b: 'SecretB' },
+        ],
+        constraints: [{ id: 'SecretSize', type: 'distance', refs: ['SecretA', 'SecretB'], value: 50 }],
+      },
+      { id: 'SecretPad', type: 'pad', sketch: 'SecretSketch', h: 5 },
+      { id: 'SecretUnion', type: 'union', inputs: ['b', 'SecretPad'] },
+      { id: 'SecretMove', type: 'transform', input: 'SecretUnion', translate: [0, 0, 0], rotate: [0, 0, 0] },
+    ],
+    root: 'SecretMove',
+  };
+  /** Text that a picture would show, in places that are not left out of it. */
+  const shown = () =>
+    page.evaluate(() => {
+      const texts: string[] = [];
+      const walk = document.createTreeWalker(document.getElementById('app')!, NodeFilter.SHOW_TEXT);
+      while (walk.nextNode())
+        if (!walk.currentNode.parentElement!.closest('[data-html2canvas-ignore]'))
+          texts.push(walk.currentNode.textContent ?? '');
+      for (const field of document.querySelectorAll<HTMLInputElement>('#app input, #app textarea'))
+        if (!field.closest('[data-html2canvas-ignore]')) texts.push(field.value);
+      return texts.join('\n');
+    });
+  await open(page, 'private-file.pcad', JSON.stringify(secret));
+  // An open outline: the message names the pad, the sketch and the line.
+  await expect(page.getByTestId('problems')).toContainText('SecretLine');
+  const rows = page.getByTestId('features').getByRole('button');
+  for (let i = 0; i < (await rows.count()); i++) {
+    await rows.nth(i).click();
+    expect(await shown()).not.toContain('Secret');
+  }
+  await page
+    .getByTestId('features')
+    .getByRole('button', { name: /Sketch$/ })
+    .click();
+  await page.getByRole('button', { name: 'Edit sketch' }).click();
+  await expect(page.getByTestId('sketch-panel')).toContainText('line 1');
+  await page.getByTestId('constraints').getByRole('button').first().click();
+  const text = await shown();
+  expect(text).toContain('Distance 50 mm');
+  expect(text).not.toContain('Secret');
+
+  await openForm(page);
+  await expect(form(page).locator('.fbi-check img')).toBeVisible();
+  await form(page).getByRole('textbox').fill('A sketch');
+  await send(page);
+  await expect(page.getByRole('dialog', { name: 'Thank you! Sent.' })).toBeVisible();
+  const [{ image, ...report }] = reports;
+  expect(report.state.errors).toHaveLength(1);
+  expect(JSON.stringify(report)).not.toMatch(/Secret|private-file/);
+  if (process.env.SHOTS)
+    writeFileSync(
+      join(process.env.SHOTS, `picture-of-sketch-${info.project.name}.jpg`),
+      Buffer.from(image!.split(',')[1], 'base64'),
+    );
+});
+
 test.describe('phone', () => {
   test.use({ viewport: { width: 390, height: 844 } });
   test('the button and the form fit', async ({ page }, info) => {

@@ -4,8 +4,24 @@ Parametric CAD (FreeCAD-style): TypeScript in the browser. Part of [pocketcad](h
 
 Try it: https://cad.verdantbloom.bar
 
-Status: milestone M0. The app opens, edits and saves version 1 `.pcad` documents, with all eight feature types,
-and exports binary STL. Not there yet: undo, parameters, sketches, fillets, STEP (see [SPEC.md](SPEC.md)).
+Status: milestone M0 and the first part of M2. The app opens, edits and saves version 1 and 2 `.pcad` documents
+and exports binary STL. It has the eight solid features, constrained 2D sketches with pad and pocket, and undo.
+Not there yet: revolve, sketches on a face, parameters, fillets, STEP (see [SPEC.md](SPEC.md)).
+
+## Sketch, pad, pocket
+
+1. Under "New sketch on", choose a plane. An offset moves it along its normal, which for XZ points to -Y.
+2. Draw with the tools over the view, by clicking or by dragging. The end point of a line starts the next one;
+   Escape ends the chain. "Construction" keeps a curve out of the outline.
+3. With "Select", click points and lines. The constraints that fit them appear below. Drag what is still free;
+   the drawing is solved while it moves. Click a dimension to change its number.
+4. The line over the drawing says how many degrees of freedom are left and whether a constraint is redundant. A
+   change that contradicts others is refused, and the app lists which.
+5. "Finish", then make a part of its own, join it, or cut a pocket. "Edit sketch" goes back, and the solid
+   follows every change.
+
+The solver is our own, in plain TypeScript. A sketch with a constraint type from a newer version opens, but is
+read-only until that constraint is deleted.
 
 ## Run
 
@@ -22,7 +38,7 @@ Needs Node 26 or newer.
 ## Test
 
 The tests use the shared fixtures of the main pocketcad repo. By default they are read from
-`../fixtures/cad`, which is right when this repo is checked out as its submodule. Otherwise:
+`../fixtures/cad` and the version 2 folders beside it, which is right when this repo is checked out as its submodule. Otherwise:
 
     export POCKETCAD_FIXTURES=/path/to/pocketcad/fixtures/cad
 
@@ -41,7 +57,7 @@ Browser tests run against the build, in the installed Google Chrome and in Playw
 
 ## Layout
 
-- `src/core`: document, validation, primitives, mesh checks. Plain TypeScript without browser or kernel.
+- `src/core`: document, validation, primitives, sketches and their solver, mesh checks. Plain TypeScript without browser or kernel.
 - `src/worker`: evaluation, the manifold-3d adapter, STL. Runs in a Web Worker, and in Node for the tests.
 - `src/view`: Three.js viewport and camera controls.
 - `src/app`, `src/ui`: state, files, and the Preact interface.
@@ -54,7 +70,7 @@ feedback-intake turns it into a **public** GitHub issue in this repo. It contain
 a picture of the window unless that is unticked, the app version, renderer, number of features and triangles,
 the error messages on the screen, the window size, page path, time and browser type. File and document names
 are kept out, as is everything the messages quote, and the document itself is not sent. The picture shows what
-is on the screen, feature names included. Nothing is sent before Send is pressed. If the service is there but
+is on the screen, without the names of files, documents, steps and sketch parts. Nothing is sent before Send is pressed. If the service is there but
 does not answer, the report waits in localStorage and goes later. On a host without the service the form says
 that it could not send, and everything else works.
 

@@ -4,10 +4,6 @@ import { test as base, expect, type Page } from '@playwright/test';
 import { fixturesFolder } from '../../cli/conformance.ts';
 import type { PcadDocument, SketchFeature } from '../../src/core/doc/types.ts';
 
-// The computer that runs this may be busy.
-base.setTimeout(120_000);
-const patient = expect.configure({ timeout: 20_000 });
-
 const test = base.extend({
   page: async ({ page }, use) => {
     const errors: string[] = [];
@@ -30,18 +26,17 @@ const test = base.extend({
   },
 });
 
-const settled = (page: Page) =>
-  patient(page.getByTestId('status')).toHaveAttribute('data-busy', 'false', { timeout: 60_000 });
+const settled = (page: Page) => expect(page.getByTestId('status')).toHaveAttribute('data-busy', 'false');
 const documentOf = (page: Page) =>
   page.evaluate(() => window.__pocketcad.document()) as Promise<PcadDocument>;
 const sketchOf = async (page: Page) =>
   (await documentOf(page)).features.findLast((f) => f.type === 'sketch') as SketchFeature;
 const volumeIs = (page: Page, expected: number) =>
-  patient
+  expect
     .poll(async () => Number(await page.getByTestId('volume').textContent()) / expected)
     .toBeCloseTo(1, 7);
 const dofIs = (page: Page, n: number) =>
-  patient(page.getByTestId('freedom')).toHaveAttribute('data-dof', String(n));
+  expect(page.getByTestId('freedom')).toHaveAttribute('data-dof', String(n));
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const tool = (page: Page, name: string) =>
   page.getByRole('toolbar', { name: 'Sketch tools' }).getByRole('button', { name, exact: true });
@@ -63,10 +58,10 @@ async function shot(page: Page, name: string): Promise<void> {
 /** Types the number into the dimension that has just been added. */
 async function type(page: Page, value: number): Promise<void> {
   const field = page.getByTestId('drawing').getByRole('textbox');
-  await patient(field).toBeFocused();
+  await expect(field).toBeFocused();
   await field.fill(String(value));
   await field.press('Enter');
-  await patient(field).toHaveCount(0);
+  await expect(field).toHaveCount(0);
 }
 
 /** Area of a circle of 64 chords. */
@@ -114,7 +109,7 @@ async function drawPlate(page: Page): Promise<void> {
   await constraint(page, 'Distance up').click();
   await type(page, 20);
   await dofIs(page, 0);
-  await patient(page.getByTestId('freedom')).toContainText('Fully constrained');
+  await expect(page.getByTestId('freedom')).toContainText('Fully constrained');
 }
 
 async function save(page: Page): Promise<string> {
@@ -171,7 +166,7 @@ test('plate with a hole: draw, constrain, pad, change, pocket, undo, redo, save,
   const pocketed = (3200 - disc(8)) * 10 - 20 * 10 * 4;
   await volumeIs(page, pocketed);
   await settled(page);
-  await patient(page.getByTestId('features').getByRole('button', { name: /Pocket$/ })).toHaveCount(1);
+  await expect(page.getByTestId('features').getByRole('button', { name: /Pocket$/ })).toHaveCount(1);
   await shot(page, `pocket-desktop-${info.project.name}`);
 
   // The pad and the subtract come and go together.
@@ -207,7 +202,7 @@ test('undo goes all the way back and redo all the way forward', async ({ page })
   expect(await documentOf(page)).toEqual(start);
   for (let i = 0; i < steps; i++) await page.keyboard.press('Control+Shift+z');
   expect(await documentOf(page)).toEqual(end);
-  await patient(button(page, 'Redo')).toBeDisabled();
+  await expect(button(page, 'Redo')).toBeDisabled();
 });
 
 test('dragging solves while the pointer moves, and is one step', async ({ page }) => {
@@ -223,7 +218,7 @@ test('dragging solves while the pointer moves, and is one step', async ({ page }
   await page.mouse.move((from.x + to.x) / 2, (from.y + to.y) / 2, { steps: 4 });
   const half = await page.locator('.drawing .curves path').first().getAttribute('d');
   await page.mouse.move(to.x, to.y, { steps: 4 });
-  await patient(page.locator('.drawing .curves path').first()).not.toHaveAttribute('d', half!);
+  await expect(page.locator('.drawing .curves path').first()).not.toHaveAttribute('d', half!);
   expect(await sketchOf(page)).toEqual(before);
   await page.mouse.up();
   const points = (await sketchOf(page)).entities.flatMap((e) =>
@@ -250,20 +245,20 @@ test('a line chain with an arc closes, and construction stays out of the outline
   ])
     await click(page, x, y);
   await page.keyboard.press('Escape');
-  await patient(page.getByTestId('profile')).toContainText('Not ready');
+  await expect(page.getByTestId('profile')).toContainText('Not ready');
   // From the top left down to the origin: counter-clockwise, so it bulges to the left.
   await tool(page, 'Arc').click();
   await click(page, 0, 10);
   await click(page, 0, 20);
   await click(page, 0, 0);
-  await patient(page.getByTestId('profile')).toContainText('ready for a pad');
+  await expect(page.getByTestId('profile')).toContainText('ready for a pad');
   await tool(page, 'Construction').click();
   await tool(page, 'Line').click();
   await click(page, -20, 30);
   await click(page, 50, 30);
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
-  await patient(page.getByTestId('profile')).toContainText('ready for a pad');
+  await expect(page.getByTestId('profile')).toContainText('ready for a pad');
   await tool(page, 'Point').click();
   await click(page, 20, 10);
   await button(page, 'Finish').click();
@@ -279,8 +274,8 @@ test('conflicts and redundant constraints are told in words', async ({ page }, i
   await constraint(page, 'Distance').click();
   // The same width again fits, and says nothing new.
   await page.keyboard.press('Escape');
-  await patient(page.getByTestId('redundant')).toContainText('Distance 60 mm: point 1, point 2');
-  await patient(page.getByTestId('freedom')).toContainText('redundant');
+  await expect(page.getByTestId('redundant')).toContainText('Distance 60 mm: point 1, point 2');
+  await expect(page.getByTestId('freedom')).toContainText('redundant');
   await page
     .getByTestId('constraints')
     .getByRole('button', { name: /^Distance 60 mm/ })
@@ -288,13 +283,13 @@ test('conflicts and redundant constraints are told in words', async ({ page }, i
     .click();
   await page.getByLabel('Value').fill('70');
   await page.getByLabel('Value').press('Enter');
-  await patient(page.getByTestId('sketch-panel').getByRole('alert')).toContainText('cannot all be true');
+  await expect(page.getByTestId('sketch-panel').getByRole('alert')).toContainText('cannot all be true');
   await page
     .getByTestId('constraints')
     .getByRole('button', { name: /^Delete: Distance 60/ })
     .last()
     .click();
-  await patient(page.getByTestId('redundant')).toHaveCount(0);
+  await expect(page.getByTestId('redundant')).toHaveCount(0);
   expect((await documentOf(page)).features).toEqual(before.features);
 
   // The corner of the rectangle cannot be on the circle as well.
@@ -302,12 +297,12 @@ test('conflicts and redundant constraints are told in words', async ({ page }, i
   await click(page, 30, 28);
   await constraint(page, 'Point on').click();
   const refusal = page.getByTestId('refusal');
-  await patient(refusal).toContainText('Nothing was changed');
-  await patient(refusal).toContainText('Radius 8 mm: circle 1');
+  await expect(refusal).toContainText('Nothing was changed');
+  await expect(refusal).toContainText('Radius 8 mm: circle 1');
   await shot(page, `conflict-desktop-${info.project.name}`);
   expect((await documentOf(page)).features).toEqual(before.features);
   await button(page, 'Add it as a reference that only measures').click();
-  await patient(refusal).toHaveCount(0);
+  await expect(refusal).toHaveCount(0);
   expect((await sketchOf(page)).constraints?.at(-1)).toMatchObject({ type: 'point_on', driving: false });
   await dofIs(page, 0);
 });
@@ -395,8 +390,8 @@ test('every type of constraint can be added from the selection', async ({ page }
       for (const [x, y] of places) await click(page, x, y);
       await constraint(page, name).click();
       expect((await sketchOf(page)).constraints?.at(-1)?.type).toBe(type);
-      await patient(page.getByTestId('freedom')).not.toHaveAttribute('data-dof', '20');
-      await patient(page.getByTestId('freedom')).not.toContainText('not met');
+      await expect(page.getByTestId('freedom')).not.toHaveAttribute('data-dof', '20');
+      await expect(page.getByTestId('freedom')).not.toContainText('not met');
       if (await page.locator('.dimension-input').count()) await page.keyboard.press('Escape');
       await button(page, 'Undo').click();
       await dofIs(page, 20);
@@ -406,19 +401,17 @@ test('every type of constraint can be added from the selection', async ({ page }
 });
 
 test('a constraint of an unknown type makes the sketch read-only until it is deleted', async ({ page }) => {
-  await open(
-    page,
-    readFileSync(join(dirname(fixturesFolder()), 'cad-v2', 'unknown-constraint.pcad'), 'utf8'),
-  );
-  const before = await documentOf(page);
+  const text = readFileSync(join(dirname(fixturesFolder()), 'cad-v2', 'unknown-constraint.pcad'), 'utf8');
+  const before = JSON.parse(text);
+  await open(page, text);
   await page
     .getByTestId('features')
     .getByRole('button', { name: /Sketch$/ })
     .click();
   await button(page, 'Edit sketch').click();
-  await patient(tool(page, 'Line')).toBeDisabled();
-  await patient(page.getByTestId('sketch-panel')).toContainText('Delete that constraint to edit');
+  await expect(tool(page, 'Line')).toBeDisabled();
+  await expect(page.getByTestId('sketch-panel')).toContainText('Delete that constraint to edit');
   expect(JSON.parse(await save(page))).toEqual(before);
   await button(page, 'Delete: A kind of constraint this app does not know').click();
-  await patient(tool(page, 'Line')).toBeEnabled();
+  await expect(tool(page, 'Line')).toBeEnabled();
 });

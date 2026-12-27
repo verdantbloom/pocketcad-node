@@ -293,6 +293,12 @@ main {
   flex-shrink: 0;
 }
 
+/* On a phone the bar scrolls. The way out of the sketch is always in sight. */
+.bar .primary {
+  position: sticky;
+  right: 0;
+}
+
 .bar .gap {
   width: 8px;
 }
@@ -483,6 +489,7 @@ button[aria-pressed="true"] {
 
 .wide {
   width: 100%;
+  margin-bottom: 8px;
 }
 
 .name {

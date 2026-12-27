@@ -56,7 +56,7 @@ Words used throughout:
 | D1 | **Build separately. Do not fork Chili3D.** | Chili3D is AGPL-3.0. A fork would make this track AGPL and nothing could be shared with the Rust, Swift and Kotlin tracks under another licence. We take no code from it. |
 | D2 | **Two kernels behind one interface: manifold-3d for faceted solids from M0, OpenCascade (via occt-wasm) for B-rep from M1.** | Seed documents are faceted by definition and manifold handles them in 0.6 MB. Fillets, STEP and exact faces need OpenCascade, which is 21.5 MB and is loaded only when a document needs it. |
 | D3 | **References use semantic names defined by the document format, plus a geometric hint.** | Kernel face indices and hashes change between rebuilds and between kernels. Names such as `pad1 / side.e3` can be computed by every track. |
-| D4 | **Sketch solver is FreeCAD's planegcs via `@salusoft89/planegcs`; solved coordinates are stored in the file.** | It is the only packaged, maintained FOSS solver found. Storing coordinates means no app needs a solver just to open a file. |
+| D4 | **Our own sketch solver in plain TypeScript; solved coordinates are stored in the file.** | The only packaged solver found, FreeCAD's planegcs, is LGPL, and this project ships permissive dependencies only. The shared format defines every residual, so a small least-squares solver is enough. Storing coordinates means no app needs a solver just to open a file. |
 | D5 | **Plain stack: Vite, TypeScript, Three.js on WebGL2, Preact with signals, kernel in a Web Worker, single-threaded WASM, static hosting.** | Every piece is MIT or Apache-2.0, works in Chrome and Firefox today, and needs no server configuration. |
 
 Details and rejected alternatives are in sections 5 and 6.
@@ -177,7 +177,7 @@ FEM, CAM, BIM, IGES, FCStd writing, hyperbolic and parabolic sketch arcs, gear a
 - **One evaluation request at a time.** A newer request cancels the queued one. A running rebuild is not
   interrupted; its result is dropped if stale.
 - The sketch solver runs on the main thread, because dragging needs an answer every frame and the
-  solver is small (0.48 MB). If measurements in M2 show frames being dropped, it moves to its own worker.
+  solver is small. If measurements in M2 show frames being dropped, it moves to its own worker.
 
 ### 4.2 Module layout
 
@@ -207,11 +207,11 @@ cad-node/
         manifold.ts        adapter over manifold-3d
         occt.ts            adapter over occt-wasm (dynamic import)
       io/                  stl.ts, threemf.ts, step.ts, brep.ts
-    sketch/
-      model.ts             entities, constraints, profile detection
-      solver.ts            adapter over @salusoft89/planegcs
-      tools/               line, rect, circle, arc, dimension, trim ...
-      snap.ts
+    core/sketch/
+      curves.ts, profile.ts     points on curves, loops and holes
+      forms.ts, validate.ts     constraint types and what they refer to
+      equations.ts, linear.ts, solver.ts   residuals, derivatives, solving, degrees of freedom
+      edit.ts, pick.ts          drawing, deleting, measuring, what is under the pointer
     view/
       viewport.ts          renderer, cameras, render-on-demand loop
       scene.ts             body meshes, edge lines, highlights
@@ -250,7 +250,6 @@ import a kernel package.
 | M1 | fflate 0.8.4 | zip for 3MF and `.pcad` |
 | M1 | three-mesh-bvh 0.10.1 | fast picking |
 | M1 | vite-plugin-pwa 2.0.0 (build time) | offline |
-| M2 | @salusoft89/planegcs 1.3.0 | sketch constraints |
 | M5 | dxf-parser 1.1.2, or our own reader | DXF import (decide in M5) |
 
 Development: vite 8.4.6, typescript 7.1.2, vitest 5.1.2, @playwright/test 1.66.1, fast-check 5.0.1,
@@ -407,14 +406,19 @@ property panel and feature tree are forms and lists, which is exactly what a sma
 
 ### 6.4 Sketch solver
 
-`@salusoft89/planegcs` 1.3.0 behind `sketch/solver.ts`. Our constraint names (SHARED.md B4) map onto its
-primitives, for example `tangent` onto `tangent_lc`, `tangent_la`, `tangent_cc`, `tangent_ca` or
-`tangent_aa` by entity types. Dragging uses its `temporary` constraints. Diagnostics shown to the user:
-degrees of freedom, conflicting constraints, redundant constraints.
+Our own, in `src/core/sketch`, written from the residuals in the shared SPEC.md. No code comes from FreeCAD,
+SolveSpace or any other solver.
 
-Known wrinkle from its README: some diameter and distance constraints misbehave when flagged
-non-driving. Reference dimensions are therefore computed by us from solved coordinates and are not
-passed to the solver.
+- `equations.ts` gives each residual with its analytic derivatives, and one equation per arc.
+- `solver.ts` splits the sketch into groups that share no unknown, and minimises the sum of the squared
+  residuals of each with Levenberg-Marquardt. A group that is met already is not touched. A start where the
+  derivatives vanish is tried again from slightly beside it.
+- While something is dragged, what is held by the pointer weighs 10,000 times as much as the rest, so the rest
+  gives way first. Where the constraints cannot follow, the drawing stays at the last place where they could.
+- Degrees of freedom come from the rank of the scaled derivatives. A constraint is redundant when the rank
+  stays the same without its rows. When there is no solution, the constraints that are still off at the least
+  squares minimum are the conflicting ones, the edit is refused, and the app offers to add the constraint as a
+  reference that only measures.
 
 ### 6.5 Storage and files
 
@@ -425,10 +429,9 @@ passed to the solver.
 
 ### 6.6 Undo and redo
 
-Command pattern over the document. Each command stores the JSON patch it applied and its inverse. The
-geometry is never stored in history; undo re-evaluates, helped by the per-feature cache. Sketch edits
-between entering and leaving a sketch collapse into one outer undo step, with fine-grained undo inside
-sketch mode.
+Documents are never changed in place, so history is a list of documents, which share everything that did not
+change. The geometry is never stored; undo re-evaluates, helped by the per-feature cache. Each edit inside a
+sketch is one step, and so is a whole drag. A pocket is one step.
 
 ---
 
@@ -476,7 +479,7 @@ names used, which gives the dependency edges between parameters and features.
 
 ### 7.5 Sketch
 
-`sketch/model.ts` holds entities and constraints as in SHARED.md B4. Solved coordinates live in the
+Entities and constraints are as in the shared SPEC.md. Solved coordinates live in the
 entities. The profile finder builds closed loops from non-construction lines, arcs and circles with a
 join tolerance of 1e-6 mm, and classifies outer loops and holes by containment.
 
@@ -736,8 +739,7 @@ A milestone is done when every line below is demonstrated by an automated test, 
 5. Changing a dimension through an expression re-solves the sketch and rebuilds the pad.
 6. Profile with a hole: a rectangle with a circle inside pads to `(a*b - pi*r^2) * h` within 1e-6
    (OpenCascade's own volume).
-7. A file with a sketch opens and evaluates with the solver module blocked from loading (proves that
-   stored coordinates are authoritative).
+7. A file with a sketch opens and evaluates without a call of the solver, and nothing in it moves.
 8. Drag test: dragging a free endpoint keeps all constraints satisfied at every step.
 9. Solver step time meets the section 10 target on the reference machine (recorded, manual).
 
@@ -815,7 +817,6 @@ Versions and licences read from the npm registry on 2026-12-26 (RESEARCH.md sect
 | three-mesh-bvh | 0.10.1 | MIT | keep notice |
 | occt-wasm (wrapper code) | 5.29.0 | MIT OR Apache-2.0 | keep notice |
 | occt-wasm (the `.wasm`: OpenCascade 8.0.1, plus RapidJSON under MIT) | 5.29.0 | LGPL-2.1-only WITH OCCT-exception-1.0 | see below |
-| @salusoft89/planegcs | 1.3.0 | LGPL-2.0-or-later (LICENSE file is 2.1) | see below |
 | dxf-parser (if adopted in M5) | 1.1.2 | MIT | keep notice; version and licence reported by a subagent, to be re-read before adoption |
 
 ### Build and test only (not shipped)
@@ -824,25 +825,24 @@ vite 8.4.6 (MIT), typescript 7.1.2 (Apache-2.0), vitest 5.1.2 (MIT), @playwright
 (Apache-2.0), fast-check 5.0.1 (MIT), @biomejs/biome 2.6.12 (MIT OR Apache-2.0), @types/three 0.188.0
 (MIT), vite-plugin-pwa 2.0.0 (MIT), ajv 8.21.0 (MIT, tests only).
 
-Transitive dependencies of the shipped packages: three, manifold-3d, comlink, preact, fflate and
-planegcs list none; occt-wasm lists comlink; @preact/signals lists @preact/signals-core (licence to be
+Transitive dependencies of the shipped packages: three, manifold-3d, comlink, preact and fflate
+list none; occt-wasm lists comlink; @preact/signals lists @preact/signals-core (licence to be
 confirmed when the lockfile exists); three-mesh-bvh has three as a peer. The licence check in CI reads
 the real lockfile, so anything missed here fails the build.
 
 ### How the LGPL parts are handled
 
+This is about OpenCascade, from M1 on. The app as built has no LGPL part.
+
 This is the lead's reading of the licences, not legal advice (see risk R6).
 
-1. The OpenCascade `.wasm` and the planegcs `.wasm` are shipped as **separate, unmodified files** with
-   stable names, loaded at run time. They are never inlined into our bundle.
-2. The planegcs JavaScript wrapper is emitted as its own chunk, not merged into application code.
-3. `public/licenses/` carries the LGPL-2.1 text, the Open CASCADE exception, both packages' notices,
-   occt-wasm's `SOURCE.txt` (which pins the OpenCascade commit and gives the rebuild recipe) and a link to
-   planegcs's source.
-4. The About dialog states prominently that the app uses Open CASCADE Technology and FreeCAD's planegcs,
-   and links to those files.
-5. Because our own code is open source with a reproducible build, a user can rebuild the app with a
-   modified copy of either library.
+1. The OpenCascade `.wasm` is shipped as a **separate, unmodified file** with a stable name, loaded at run
+   time. It is never inlined into our bundle.
+2. `public/licenses/` carries the LGPL-2.1 text, the Open CASCADE exception, the package's notices, and
+   occt-wasm's `SOURCE.txt` (which pins the OpenCascade commit and gives the rebuild recipe).
+3. The About dialog states prominently that the app uses Open CASCADE Technology, and links to those files.
+4. Because our own code is open source with a reproducible build, a user can rebuild the app with a
+   modified copy of the library.
 
 Nothing under GPL or AGPL is used. Nothing with a non-OSI licence is used.
 
@@ -859,7 +859,7 @@ Nothing under GPL or AGPL is used. Nothing with a non-OSI licence is used.
 | R5 | OpenCascade download and start-up are too heavy on phones. | medium | medium | Loaded only when needed; cached for offline; manifold path stays small. Measure on a real phone in M1. If unusable, phone browsers get faceted and viewing features only, stated in the UI. |
 | R6 | Our reading of LGPL for WASM is wrong. | low | high | Conservative handling in section 12. Owner may want a legal opinion before any public release (Q2). |
 | R7 | Two kernels double the surface to test and can disagree. | medium | medium | Strict rule for which kernel runs (5.3); differential suite; decision revisited at the M1 gate. |
-| R8 | planegcs converges to a different valid solution than another track's solver. | high | low | Stored coordinates are authoritative; cross-track solver tests use fully constrained sketches only. |
+| R8 | Our solver converges to a different valid solution than another track's solver. | high | low | Stored coordinates are authoritative; cross-track solver tests use fully constrained sketches only. |
 | R9 | Faceted primitives inside a B-rep document are slow or fragile in OpenCascade. | medium | low | New primitives default to exact from M1. Measured at the M1 gate. |
 | R10 | Browser requirements of occt-wasm (WASM tail calls: Chrome 114, Firefox 121, Safari 17.2 per its README) exclude old devices. | low | low | Feature-detect at start and say so plainly; manifold path still works. |
 | R11 | Touch sketching is hard to make precise. | high | medium | Dedicated milestone work (M5), snapping, numeric entry, zoom-to-pick; real-device acceptance test. |
@@ -953,3 +953,21 @@ Where the built app differs from the text above:
 - Section 11.2: the browser tests run against the production build, so the read-only `window.__pocketcad` hook
   exists there too, but only when the address contains `?test`.
 - Edges between facets of one curved face are not drawn when they meet at less than 4 degrees.
+
+### Sketching as built (first part of M2)
+
+Done: the features `sketch` and `pad` of format version 2, all 17 constraint types, the solver, the tools line
+chain, rectangle, circle, arc by centre and point, construction, dragging, dimensions, pad, pocket, and undo and
+redo for the whole document. Where it differs from the text above:
+
+- This part of M2 comes before M1. There are no parameters yet, so dimensions are plain numbers.
+- Section 8.5: snapping goes to points and to the grid, and a level or upright line of a chain gets its
+  constraint. There is no snapping to midpoints or curves, there are no automatic tangents and no constraint
+  symbols beside the geometry; constraints are listed in the panel. A click edits a dimension, and its label
+  cannot be moved.
+- A new sketch starts with a fixed point at (0, 0), because the format has no origin of its own.
+- A pad is a part of its own, joined to the part, or cut from it. The last two are a pad and a boolean in the
+  file, and one step in the app.
+- Constraints are described by kind and number, such as "line 2", not by id. The picture in a feedback report is
+  public, and names out of the file stay out of it.
+- Not in this part: revolve, a sketch on a face, trim, fillets in a sketch, splines.

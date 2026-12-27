@@ -231,6 +231,8 @@ topological naming problem. No post-mortem was found.
 
 ## 6. Sketch constraint solver
 
+Not used: planegcs is LGPL, and the app has a solver of its own instead (SPEC.md, 6.4). Kept as a record.
+
 `@salusoft89/planegcs` 1.3.0, read by the lead from the tarball **[V]**
 (https://cdn.jsdelivr.net/npm/@salusoft89/planegcs@1.3.0/):
 

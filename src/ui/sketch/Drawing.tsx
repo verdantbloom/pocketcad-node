@@ -21,7 +21,7 @@ import type { Picture } from '../../view/viewport.ts';
 import { parseNumber } from '../fields.tsx';
 import { S } from '../strings.ts';
 import { picture } from '../view.ts';
-import { shapeOf } from './dimension.ts';
+import { type DimensionShape, shapeOf } from './dimension.ts';
 import { nextSpot, underPointer } from './pointer.ts';
 import { fromScreen, stepOf, toScreen } from './screen.ts';
 import { describe, explainShort, sizeOf } from './words.ts';
@@ -191,15 +191,15 @@ export function Drawing() {
       .filter(Boolean)
       .join(' ');
 
-  const levels = new Map<string, number>();
-  const dimensions = constraints.flatMap((k) => {
-    const key = isKnown(k.type) ? [...k.refs].sort().join(' ') : '';
-    const level = levels.get(key) ?? 0;
-    const shape = shapeOf(s, k, p, level);
-    if (!shape) return [];
-    levels.set(key, level + 1);
-    return [{ k, ...shape }];
-  });
+  const dimensions: (DimensionShape & { k: SketchConstraint })[] = [];
+  for (const k of constraints) {
+    // One that would cover another moves farther out.
+    const isFree = (d: DimensionShape) =>
+      dimensions.every((o) => Math.abs(o.label.x - d.label.x) > 62 || Math.abs(o.label.y - d.label.y) > 24);
+    const shapes = [0, 1, 2, 3].map((level) => shapeOf(s, k, p, level)).filter((d) => d !== undefined);
+    const shape = shapes.find(isFree) ?? shapes[0];
+    if (shape) dimensions.push({ k, ...shape });
+  }
 
   return (
     <div class="drawing" data-tool={tool.value} data-testid="drawing">

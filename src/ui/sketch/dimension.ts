@@ -14,7 +14,7 @@ const AWAY = 28;
 const FULL = 2 * Math.PI;
 const mid = (p: Point, q: Point): Point => ({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 });
 
-/** Where to draw a dimension. `level` counts those on the same entities, so that they do not cover each other. */
+/** Where to draw a dimension. A higher `level` is farther out, to keep clear of others. */
 export function shapeOf(
   s: SketchFeature,
   k: SketchConstraint,
