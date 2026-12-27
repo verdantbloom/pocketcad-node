@@ -7,10 +7,12 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseDocument } from '../src/core/doc/parse.ts';
-import type { SketchConstraint, SketchFeature } from '../src/core/doc/types.ts';
+import type { SketchConstraint, SketchEntity, SketchFeature } from '../src/core/doc/types.ts';
 import { PcadError } from '../src/core/errors.ts';
 import { type Box3, closedProblem, surfaceArea } from '../src/core/geom/mesh.ts';
+import { type CornerOperation, cutCorner } from '../src/core/sketch/corner.ts';
 import { analyse, SOLVED, solve } from '../src/core/sketch/solver.ts';
+import { endIds } from '../src/core/sketch/validate.ts';
 import { Evaluator } from '../src/worker/eval/evaluator.ts';
 import { createManifoldKernel } from '../src/worker/kernel/manifold.ts';
 
@@ -24,7 +26,8 @@ export function fixturesFolder(): string {
 
 export function allFolders(): string[] {
   const parent = dirname(fixturesFolder());
-  return [fixturesFolder(), join(parent, 'cad-v2'), join(parent, 'cad-v2-solve')];
+  const newer = ['cad-v2', 'cad-v2-solve', 'cad-v2-rims', 'cad-v2-corners'];
+  return [fixturesFolder(), ...newer.map((name) => join(parent, name))];
 }
 
 /** Names relative to the folder, without extension. Throws when there is nothing to run. */
@@ -55,7 +58,10 @@ export interface Outcome {
 }
 
 export function runFixture(folder: string, name: string, evaluator: Evaluator): Outcome {
-  if (!existsSync(join(folder, `${name}.pcad`))) return runSolverCase(join(folder, `${name}.json`));
+  if (!existsSync(join(folder, `${name}.pcad`))) {
+    const found: SolverCase | CornerCase = JSON.parse(readFileSync(join(folder, `${name}.json`), 'utf8'));
+    return 'operation' in found ? runCornerCase(found) : runSolverCase(found);
+  }
   const expected: Expected = JSON.parse(readFileSync(join(folder, `${name}.expected.json`), 'utf8'));
   const text = readFileSync(join(folder, `${name}.pcad`), 'utf8');
 
@@ -110,8 +116,12 @@ interface SolverCase {
 
 const sameSet = (a: string[], b: string[]) => [...a].sort().join(' ') === [...b].sort().join(' ');
 
-function runSolverCase(file: string): Outcome {
-  const { sketch, edit, expected }: SolverCase = JSON.parse(readFileSync(file, 'utf8'));
+const wrong = (what: string, got: unknown, want: unknown): Outcome => ({
+  problem: what,
+  detail: `${JSON.stringify(got)}, expected ${JSON.stringify(want)}`,
+});
+
+function runSolverCase({ sketch, edit, expected }: SolverCase): Outcome {
   const set = <T extends { id: string }>(list: T[]) =>
     list.map((e) => (edit && 'set' in edit && e.id === edit.id ? { ...e, ...edit.set } : e));
   const edited: SketchFeature = {
@@ -122,10 +132,6 @@ function runSolverCase(file: string): Outcome {
   const before = JSON.stringify(edited);
   const solution = solve(edited);
   if (JSON.stringify(edited) !== before) return { problem: 'the sketch was changed in place', detail: '' };
-  const wrong = (what: string, got: unknown, want: unknown): Outcome => ({
-    problem: what,
-    detail: `${JSON.stringify(got)}, expected ${JSON.stringify(want)}`,
-  });
   if (solution.status !== expected.status) return wrong('status', solution, expected.status);
   if (solution.status === 'conflicting') {
     if (!sameSet(solution.conflicting, expected.conflicting))
@@ -150,6 +156,102 @@ function runSolverCase(file: string): Outcome {
   return { detail: `residual ${worst.toExponential(1)}, dof ${dof}, ${numbers} coordinates as expected` };
 }
 
+interface CornerCase {
+  sketch: SketchFeature;
+  operation: CornerOperation;
+  expected:
+    | { status: 'refused'; reason: string }
+    | { status: 'done'; sketch: SketchFeature; dof: number; redundant: string[] };
+  then?: Omit<SolverCase, 'sketch'>[];
+}
+
+/**
+ * Gives new things in `got` the ids they have in `want`: points by their place, curves by their points. Things that
+ * were there before keep theirs. What has no partner keeps its own id, and then fails the comparison.
+ */
+function withIdsOf(got: SketchFeature, want: SketchFeature, old: SketchFeature): SketchFeature {
+  const was = new Set([...old.entities, ...(old.constraints ?? [])].map((e) => e.id));
+  const name = new Map<string, string>();
+  const to = (id: string) => name.get(id) ?? id;
+  const added = want.entities.filter((e) => !was.has(e.id));
+  for (const e of got.entities) {
+    if (e.type !== 'point' || was.has(e.id)) continue;
+    const near = added.filter((w) => w.type === 'point' && Math.hypot(w.x - e.x, w.y - e.y) <= 1e-9);
+    if (near.length === 1) name.set(e.id, near[0].id);
+  }
+  const shape = (e: SketchEntity, of: (id: string) => string) => {
+    const ends = endIds(e).map(of);
+    // Which way a new line runs is free.
+    return `${e.type} ${e.construction ?? false} ${e.type === 'line' ? ends.sort() : ends}`;
+  };
+  for (const e of got.entities) {
+    if (e.type === 'point' || was.has(e.id)) continue;
+    const twin = added.find((w) => w.type !== 'point' && shape(w, (id) => id) === shape(e, to));
+    if (twin) name.set(e.id, twin.id);
+  }
+  const rename = (e: SketchEntity) =>
+    Object.fromEntries(
+      Object.entries(e).map(([k, v]) => [k, typeof v === 'string' && k !== 'type' ? to(v) : v]),
+    ) as unknown as SketchEntity;
+  const entities = got.entities.map(rename);
+  const constraints = (got.constraints ?? []).map((k) => ({ ...k, refs: k.refs.map(to) }));
+  const rule = (k: SketchConstraint) => `${k.type} ${k.refs} ${k.driving ?? true}`;
+  for (const k of constraints)
+    if (!was.has(k.id))
+      k.id = (want.constraints ?? []).find((w) => !was.has(w.id) && rule(w) === rule(k))?.id ?? k.id;
+  return { ...got, entities, constraints };
+}
+
+/** Compares two sketches in any order, with new coordinates and sizes to 1e-9. */
+function sketchProblem(got: SketchFeature, want: SketchFeature, old: SketchFeature): Outcome | undefined {
+  const was = new Map(old.entities.map((e) => [e.id, e]));
+  const text = (e: object) =>
+    JSON.stringify(
+      Object.entries(e)
+        .filter(([k]) => !['x', 'y', 'value'].includes(k))
+        .sort(),
+    );
+  for (const key of ['entities', 'constraints'] as const) {
+    const [ours, theirs] = [got[key] ?? [], want[key] ?? []];
+    if (ours.length !== theirs.length) return wrong(`number of ${key}`, ours.length, theirs.length);
+    for (const w of theirs) {
+      const g = ours.find((e) => e.id === w.id);
+      if (!g || text(g) !== text(w)) return wrong(`"${w.id}"`, g, w);
+      const [a, b] = [g, w] as unknown as Record<string, number>[];
+      const limit = was.get(w.id)?.type === 'point' ? 0 : 1e-9;
+      for (const k of ['x', 'y', 'value'])
+        if ((a[k] === undefined) !== (b[k] === undefined) || Math.abs((a[k] ?? 0) - (b[k] ?? 0)) > limit)
+          return wrong(`"${w.id}"`, g, w);
+    }
+  }
+  return undefined;
+}
+
+function runCornerCase({ sketch, operation, expected, then = [] }: CornerCase): Outcome {
+  const before = JSON.stringify(sketch);
+  const result = cutCorner(sketch, operation);
+  if (JSON.stringify(sketch) !== before) return { problem: 'the sketch was changed in place', detail: '' };
+  if (expected.status === 'refused') {
+    if ('refused' in result && result.refused === expected.reason)
+      return { detail: `refused: ${result.refused}` };
+    return wrong('refusal', result, expected.reason);
+  }
+  if ('refused' in result) return wrong('status', result.refused, 'done');
+  const got = withIdsOf(result.sketch, expected.sketch, sketch);
+  const different = sketchProblem(got, expected.sketch, sketch);
+  if (different) return different;
+  const [was, now] = [analyse(sketch), analyse(got)];
+  if (!now.solved) return wrong('residual', now.worst, SOLVED);
+  if (now.dof !== expected.dof || was.dof !== now.dof) return wrong('dof', [was.dof, now.dof], expected.dof);
+  if (!sameSet(now.redundant, expected.redundant))
+    return wrong('redundant', now.redundant, expected.redundant);
+  for (const [i, step] of then.entries()) {
+    const { problem, detail } = runSolverCase({ sketch: got, ...step });
+    if (problem) return { problem: `edit ${i + 1}: ${problem}`, detail };
+  }
+  return { detail: `dof ${now.dof}, ${then.length} later edits as expected` };
+}
+
 async function main(): Promise<number> {
   const folders = process.argv.length > 2 ? process.argv.slice(2).map((f) => resolve(f)) : allFolders();
   const evaluator = new Evaluator(await createManifoldKernel());
@@ -169,8 +271,10 @@ async function main(): Promise<number> {
       );
     }
     failures += failed;
-    const invalid = names.filter((n) => n.startsWith('invalid/')).length;
-    const parts = invalid ? ` (${names.length - invalid} valid, ${invalid} invalid)` : '';
+    const count = (folder: string) => names.filter((n) => n.startsWith(`${folder}/`)).length;
+    const [invalid, refused] = [count('invalid'), count('refused')];
+    let parts = invalid ? ` (${names.length - invalid} valid, ${invalid} invalid)` : '';
+    if (refused) parts = ` (${names.length - refused} done, ${refused} refused)`;
     summary.push(`${basename(folder)}: ${names.length - failed} of ${names.length} fixtures passed${parts}`);
   }
   console.log(summary.join('\n'));

@@ -12,6 +12,8 @@ export interface Mesh {
 export interface FacetedSolid extends Mesh {
   facetOfTriangle: Uint32Array;
   facetNames: string[];
+  /** For each facet, the id of the round or bevel that made it, if one did. */
+  facetRims?: (string | undefined)[];
 }
 
 export type Box3 = [Vec3, Vec3];

@@ -9,7 +9,7 @@ const evaluator = new Evaluator(await createManifoldKernel());
 describe.each(allFolders().map((folder) => [basename(folder), folder]))('%s', (kind, folder) => {
   const names = listFixtures(folder);
 
-  test.runIf(kind !== 'cad-v2-solve')('has valid and invalid fixtures', () => {
+  test.runIf(!['cad-v2-solve', 'cad-v2-corners'].includes(kind))('has valid and invalid fixtures', () => {
     expect(names.some((n) => n.startsWith('invalid/'))).toBe(true);
     expect(names.some((n) => !n.startsWith('invalid/'))).toBe(true);
   });

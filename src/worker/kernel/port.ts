@@ -6,6 +6,11 @@ export interface Solid {
   readonly id: number;
 }
 
+export interface KernelMesh extends FacetedSolid {
+  /** For each facet, the `id` of the solid from `polyhedron` it comes from. */
+  facetSolids: number[];
+}
+
 export type BooleanOp = 'union' | 'subtract' | 'intersect';
 
 /**
@@ -18,6 +23,6 @@ export interface Kernel {
   /** For subtract the first operand is the base. */
   boolean(op: BooleanOp, operands: Solid[]): Solid;
   /** An empty solid gives a mesh without triangles. Facet names survive transforms and booleans. */
-  mesh(solid: Solid): FacetedSolid;
+  mesh(solid: Solid): KernelMesh;
   free(solid: Solid): void;
 }

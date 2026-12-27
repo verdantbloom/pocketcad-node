@@ -139,6 +139,8 @@ export const S = {
     extrude: 'Extrude',
     sketch: 'Sketch',
     pad: 'Pad',
+    round: 'Round edges',
+    bevel: 'Bevel edges',
     transform: 'Move / turn',
     union: 'Union',
     subtract: 'Subtract',

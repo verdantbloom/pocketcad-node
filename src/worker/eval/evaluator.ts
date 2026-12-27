@@ -1,17 +1,41 @@
-import { type Feature, inputsOf, type PcadDocument, type SketchFeature } from '../../core/doc/types.ts';
+import { type Chain, chainOf } from '../../core/doc/rims.ts';
+import {
+  type Feature,
+  inputsOf,
+  isPrism,
+  isRim,
+  type PcadDocument,
+  type RimFeature,
+  type SketchFeature,
+} from '../../core/doc/types.ts';
 import type { Diagnostic } from '../../core/errors.ts';
 import { transformMatrix } from '../../core/geom/matrix.ts';
 import { type Box3, bounds, closedProblem, type FacetedSolid, volume } from '../../core/geom/mesh.ts';
-import { box, cylinder, extrude, pad, sphere } from '../../core/geom/primitives.ts';
+import { prism, sphere } from '../../core/geom/primitives.ts';
+import { RimError, rimmed } from '../../core/geom/rims.ts';
 import { ProfileError } from '../../core/sketch/profile.ts';
-import type { Kernel, Solid } from '../kernel/port.ts';
+import type { Kernel, KernelMesh, Solid } from '../kernel/port.ts';
 
 export interface Evaluation {
   /** Present when the root gave a closed, non-empty solid. */
-  result?: { solid: FacetedSolid; volume: number; bbox: Box3 };
+  result?: { solid: FacetedSolid; volume: number; bbox: Box3; faces: Face[] };
   diagnostics: Diagnostic[];
   /** Features skipped because something they are built from failed. */
   blocked: string[];
+}
+
+/** Where a facet of the result comes from. */
+export interface Face {
+  /** Id of the box, sphere, pad or so whose face it is, or of the round or bevel that made it. */
+  feature: string;
+  name: string;
+}
+
+/** What a feature is made of besides other solids. */
+interface Source {
+  /** For a prism, or a round or bevel. */
+  chain?: Chain;
+  sketch?: SketchFeature;
 }
 
 interface Entry {
@@ -40,23 +64,32 @@ export class Evaluator {
     const used = new Map<string, Entry>();
     const diagnostics: Diagnostic[] = [];
     const blocked: string[] = [];
-    const sketches = new Map(doc.features.flatMap((f) => (f.type === 'sketch' ? [[f.id, f] as const] : [])));
+    const owners = new Map<number, string>();
+    const say = (d: Diagnostic) => {
+      // Two chains that share a faulty part both say so.
+      if (!diagnostics.some((o) => o.message === d.message)) diagnostics.push(d);
+    };
 
     for (const f of doc.features) {
       // A sketch gives no solid. Its outline is worked out by the pads that use it.
       if (!needed.has(f.id) || f.type === 'sketch') continue;
-      const sketch = f.type === 'pad' ? sketches.get(f.sketch) : undefined;
-      const inputs = sketch ? [] : inputsOf(f).map((id) => done.get(id));
+      const inputs = solidInputs(f).map((id) => done.get(id));
       if (inputs.includes(undefined)) {
         blocked.push(f.id);
         continue;
       }
+      const chain = chainOf(doc, f);
+      const base = chain?.prism;
+      const sketch = base?.type === 'pad' ? doc.features.find((g) => g.id === base.sketch) : undefined;
       try {
-        done.set(f.id, this.feature(f, inputs as Entry[], used, sketch));
+        const source = { chain, sketch: sketch as SketchFeature | undefined };
+        const entry = this.feature(f, inputs as Entry[], used, source);
+        done.set(f.id, entry);
+        if (inputs.length === 0) owners.set(entry.solid.id, base?.id ?? f.id);
       } catch (e) {
-        diagnostics.push(
-          sketch && e instanceof ProfileError ? profileError(f.id, sketch.id, e) : kernelError(f.id, e),
-        );
+        const d = diagnosticOf(f.id, e, base?.id, sketch?.id);
+        say(d);
+        if (d.featureId !== f.id) blocked.push(f.id);
       }
     }
 
@@ -79,17 +112,25 @@ export class Evaluator {
       }
       const problem = Number.isFinite(v) ? closedProblem(solid) : 'its volume is too large to calculate';
       if (problem) throw new Error(`the result is not a usable solid: ${problem}`);
-      return { result: { solid, volume: v, bbox: bounds(solid) }, diagnostics, blocked };
+      const result = { solid, volume: v, bbox: bounds(solid), faces: facesOf(solid, owners) };
+      return { result, diagnostics, blocked };
     } catch (e) {
       diagnostics.push(kernelError(doc.root, e));
       return { diagnostics, blocked };
     }
   }
 
-  private feature(f: Feature, inputs: Entry[], used: Map<string, Entry>, sketch?: SketchFeature): Entry {
+  private feature(f: Feature, inputs: Entry[], used: Map<string, Entry>, source: Source): Entry {
     // A boolean with one input is that input.
     if ('inputs' in f && inputs.length === 1) return inputs[0];
-    const key = JSON.stringify([f.type, numbersOf(f), sketch && shapeOf(sketch), inputs.map((e) => e.id)]);
+    // The ids are in the keys of prisms, so that every face of the result leads back to one feature.
+    const parts = source.chain ? [source.chain.prism, ...source.chain.rims] : [f];
+    const key = JSON.stringify([
+      f.type,
+      parts.map((p) => [source.chain && p.id, numbersOf(p)]),
+      source.sketch && shapeOf(source.sketch),
+      inputs.map((e) => e.id),
+    ]);
     let entry = used.get(key) ?? this.cache.get(key);
     if (!entry)
       entry = {
@@ -97,28 +138,24 @@ export class Evaluator {
         solid: this.build(
           f,
           inputs.map((e) => e.solid),
-          sketch,
+          source,
         ),
       };
     used.set(key, entry);
     return entry;
   }
 
-  private build(f: Feature, inputs: Solid[], sketch?: SketchFeature): Solid {
+  private build(f: Feature, inputs: Solid[], { chain, sketch }: Source): Solid {
     const { kernel } = this;
+    if (isPrism(f)) return kernel.polyhedron(prism(f, sketch));
     switch (f.type) {
-      case 'box':
-        return kernel.polyhedron(box(f.x, f.y, f.z));
-      case 'cylinder':
-        return kernel.polyhedron(cylinder(f.r, f.h, f.segments));
+      case 'round':
+      case 'bevel':
+        return kernel.polyhedron(rimmed(chain!, sketch));
       case 'sphere':
         return kernel.polyhedron(sphere(f.r, f.segments));
-      case 'extrude':
-        return kernel.polyhedron(extrude(f.points, f.h));
       case 'transform':
         return kernel.transform(inputs[0], transformMatrix(f.translate, f.rotate));
-      case 'pad':
-        return kernel.polyhedron(pad(sketch!, f));
       case 'sketch':
         throw new Error('a sketch is not a solid');
       default:
@@ -141,10 +178,16 @@ function numbersOf(f: Feature): unknown[] {
       return [f.translate, f.rotate];
     case 'pad':
       return [f.h, f.h2 ?? 0];
+    case 'round':
+      return ['round', ...edgesOf(f), f.r, f.segments];
+    case 'bevel':
+      return ['bevel', ...edgesOf(f), f.d, f.d2 ?? f.d];
     default:
       return [];
   }
 }
+
+const edgesOf = ({ at, loops, sides }: RimFeature) => [at, loops ?? null, sides ?? null];
 
 /** What of a sketch shapes a solid. Constraints and labels do not. */
 function shapeOf(s: SketchFeature): unknown[] {
@@ -161,24 +204,47 @@ function shapeOf(s: SketchFeature): unknown[] {
   ];
 }
 
+/** The solids a feature is built from. A round or bevel is built from its prism anew, with all rims at once. */
+function solidInputs(f: Feature): string[] {
+  return f.type === 'pad' || isRim(f) ? [] : inputsOf(f);
+}
+
+function facesOf(solid: KernelMesh, owners: Map<number, string>): Face[] {
+  return solid.facetNames.map((name, i) => ({
+    feature: solid.facetRims?.[i] ?? owners.get(solid.facetSolids[i]) ?? '',
+    name: name.replace(/^\d+\//, ''),
+  }));
+}
+
 function reachable(doc: PcadDocument): Set<string> {
   const needed = new Set([doc.root]);
   // Inputs always come earlier, so one pass from the end finds everything.
   for (let i = doc.features.length - 1; i >= 0; i--) {
     const f = doc.features[i];
-    if (needed.has(f.id)) for (const id of inputsOf(f)) needed.add(id);
+    if (needed.has(f.id)) for (const id of solidInputs(f)) needed.add(id);
   }
   return needed;
 }
 
-function profileError(featureId: string, sketch: string, e: ProfileError): Diagnostic {
-  return {
-    severity: 'error',
-    code: 'E_PROFILE',
-    featureId,
-    part: e.entity,
-    message: `Feature "${featureId}": sketch "${sketch}" cannot be padded: ${e.message}.`,
-  };
+/** `prism` and `sketch` are the ids of what `featureId` is built on. */
+function diagnosticOf(featureId: string, e: unknown, prism = featureId, sketch = ''): Diagnostic {
+  if (e instanceof ProfileError)
+    return {
+      severity: 'error',
+      code: 'E_PROFILE',
+      featureId: prism,
+      part: e.entity,
+      message: `Feature "${prism}": sketch "${sketch}" cannot be padded: ${e.message}.`,
+    };
+  if (e instanceof RimError)
+    return {
+      severity: 'error',
+      code: e.fault.why === 'lost' ? 'E_BROKEN_REF' : 'E_RIM',
+      featureId: e.rim,
+      rim: e.fault,
+      message: `Feature "${e.rim}": ${e.message}.`,
+    };
+  return kernelError(featureId, e);
 }
 
 function kernelError(featureId: string, e: unknown): Diagnostic {

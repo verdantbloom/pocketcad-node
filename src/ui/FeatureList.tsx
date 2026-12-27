@@ -2,7 +2,8 @@ import { signal } from '@preact/signals';
 import { geometry } from '../app/geometry.ts';
 import { editSketch, startSketch } from '../app/sketch.ts';
 import { addFeature, deleteLastFeature, doc, selectedId } from '../app/store.ts';
-import { padOf, type SimpleType, withoutFeature } from '../core/doc/edit.ts';
+import { type SimpleType, withoutFeature } from '../core/doc/edit.ts';
+import { partsOf } from '../core/doc/rims.ts';
 import type { Feature, PlaneName } from '../core/doc/types.ts';
 import { NumberField } from './fields.tsx';
 import { S } from './strings.ts';
@@ -51,9 +52,9 @@ function NewSketch() {
   );
 }
 
-/** What a step is called. A pad with the boolean that uses it is one step with a name of its own. */
+/** What a step is called. A pad with its rounds and bevels and the boolean that uses it are one step with a name of its own. */
 export function typeName(f: Feature): string {
-  if (!padOf(doc.value, f)) return S.types[f.type];
+  if (!partsOf(doc.value, f)) return S.types[f.type];
   return f.type === 'subtract' ? S.pocket : S.padJoined;
 }
 
@@ -65,14 +66,17 @@ export function FeatureList() {
     ...(rebuild?.blocked ?? []),
   ]);
   const { features, root } = doc.value;
-  const steps = features.map((f) => ({ f, pad: padOf(doc.value, f)?.id }));
-  const inside = new Set(steps.map((s) => s.pad));
+  const steps = features.map((f) => {
+    const parts = partsOf(doc.value, f);
+    return { f, inner: parts ? [parts.pad.id, ...parts.rims.map((r) => r.id)] : [] };
+  });
+  const inside = new Set(steps.flatMap((s) => s.inner));
   return (
     <>
       <ol class="features" data-testid="features">
         {steps
           .filter(({ f }) => !inside.has(f.id))
-          .map(({ f, pad }) => (
+          .map(({ f, inner }) => (
             <li key={f.id}>
               <button
                 type="button"
@@ -85,7 +89,7 @@ export function FeatureList() {
                 <span class="id" data-html2canvas-ignore>
                   {f.id}
                 </span>
-                {(broken.has(f.id) || (pad && broken.has(pad))) && <span class="mark">⚠</span>}
+                {[f.id, ...inner].some((id) => broken.has(id)) && <span class="mark">⚠</span>}
                 {root === f.id && (
                   <span class="badge" title={S.resultHint}>
                     {S.result}

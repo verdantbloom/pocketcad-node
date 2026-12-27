@@ -5,12 +5,12 @@ import {
   addSketch,
   deleteLastFeature,
   newDocument,
-  padOf,
   type SimpleType,
   withFields,
   withoutFeature,
 } from '../../src/core/doc/edit.ts';
 import { parseDocument, serialiseDocument } from '../../src/core/doc/parse.ts';
+import { partsOf } from '../../src/core/doc/rims.ts';
 import { validateDocument } from '../../src/core/doc/validate.ts';
 import { doc, problems, raw } from '../helpers/doc.ts';
 
@@ -216,14 +216,14 @@ describe('pad and pocket', () => {
       { id: 'subtract1', type: 'subtract', inputs: ['box1', 'pad1'] },
     ]);
     expect(validateDocument(pocket.doc)).toEqual([]);
-    expect(padOf(pocket.doc, pocket.doc.features[3])?.id).toBe('pad1');
+    expect(partsOf(pocket.doc, pocket.doc.features[3])).toMatchObject({ pad: { id: 'pad1' }, rims: [] });
     expect(deleteLastFeature(pocket.doc)).toEqual(sketched.doc);
   });
 
   test('a pad that something else uses is a step of its own', () => {
     const { doc: d } = addPad(sketched.doc, sketched.id, { h: 1, h2: 5 }, 'subtract');
     const more = { ...d, features: [...d.features, { id: 'u', type: 'union' as const, inputs: ['pad1'] }] };
-    expect(padOf(more, more.features[3])).toBeUndefined();
+    expect(partsOf(more, more.features[3])).toBeUndefined();
   });
 
   test('a step that is used, or the last solid, cannot be deleted', () => {

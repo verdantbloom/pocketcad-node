@@ -34,7 +34,17 @@ const distance = (p: Vec2, q: Vec2) => Math.hypot(p[0] - q[0], p[1] - q[1]);
 
 /** Finds the outlines of a valid sketch, or throws ProfileError. */
 export function profile(sketch: Pick<SketchFeature, 'entities'>): Region[] {
-  return nest(checkContact(loops(sketch.entities)));
+  const all = loops(sketch.entities);
+  const hit = contactOf(all);
+  if (hit) {
+    const [a, b] = hit.sources;
+    if (hit.short) throw new ProfileError(`a piece of "${a}" is too short`, a);
+    throw new ProfileError(
+      a === b ? `the outline crosses or touches itself at "${a}"` : `"${a}" and "${b}" cross or touch`,
+      a,
+    );
+  }
+  return nest(all);
 }
 
 /** Joins ends that share a point or lie together. Gives each end's node: the id of its first listed point. */
@@ -130,16 +140,24 @@ function segmentGap(a: Vec2, b: Vec2, c: Vec2, d: Vec2): number {
   return Math.min(pointGap(a, c, d), pointGap(b, c, d), pointGap(c, a, b), pointGap(d, a, b));
 }
 
+/** Two segments that are not apart, by what they come from and the numbers of their loops. */
+interface Contact {
+  sources: [string, string];
+  loops: [number, number];
+  /** It is one segment, and too short. */
+  short?: boolean;
+}
+
 /** Any two segments must stay apart, and neighbours in a loop must not fold back over each other. */
-function checkContact(all: Loop[]): Loop[] {
+export function contactOf(all: Loop[]): Contact | undefined {
   const edges = all.flatMap((loop, l) =>
     loop.points.map((a, i) => {
       const b = loop.points[(i + 1) % loop.points.length];
-      if (distance(a, b) <= SAME)
-        throw new ProfileError(`a piece of "${loop.sources[i]}" is too short`, loop.sources[i]);
       return { l, i, n: loop.points.length, a, b, source: loop.sources[i], low: Math.min(a[0], b[0]) };
     }),
   );
+  const short = edges.find((e) => distance(e.a, e.b) <= SAME);
+  if (short) return { sources: [short.source, short.source], loops: [short.l, short.l], short: true };
   // Sorted by left end, only edges that overlap in x are compared.
   edges.sort((p, q) => p.low - q.low);
   for (let s = 0; s < edges.length; s++) {
@@ -153,16 +171,10 @@ function checkContact(all: Loop[]): Loop[] {
       else if (e.l === f.l && (f.i + 1) % e.n === e.i)
         gap = Math.min(pointGap(e.b, f.a, f.b), pointGap(f.a, e.a, e.b));
       else gap = segmentGap(e.a, e.b, f.a, f.b);
-      if (gap <= SAME)
-        throw new ProfileError(
-          e.source === f.source
-            ? `the outline crosses or touches itself at "${e.source}"`
-            : `"${e.source}" and "${f.source}" cross or touch`,
-          e.source,
-        );
+      if (gap <= SAME) return { sources: [e.source, f.source], loops: [e.l, f.l] };
     }
   }
-  return all;
+  return undefined;
 }
 
 function contains(loop: Loop, [x, y]: Vec2): boolean {
@@ -175,7 +187,12 @@ function contains(loop: Loop, [x, y]: Vec2): boolean {
   return inside;
 }
 
-function reversed({ points, sources }: Loop): Loop {
+/** For each loop, the numbers of the loops around it. */
+export function loopsAround(all: Loop[]): number[][] {
+  return all.map((loop, i) => all.flatMap((o, j) => (j !== i && contains(o, loop.points[0]) ? [j] : [])));
+}
+
+export function reversed({ points, sources }: Loop): Loop {
   // Edge i of the reversed loop is edge n - 2 - i of this one.
   const n = points.length;
   return { points: [...points].reverse(), sources: sources.map((_, i) => sources[(2 * n - 2 - i) % n]) };
@@ -183,14 +200,14 @@ function reversed({ points, sources }: Loop): Loop {
 
 /** Even depth is solid, odd is a hole. */
 function nest(all: Loop[]): Region[] {
-  const around = all.map((loop) => all.filter((o) => o !== loop && contains(o, loop.points[0])));
+  const around = loopsAround(all);
   const wound = all.map((loop, i) => {
     const hole = around[i].length % 2 === 1;
     return signedArea(loop.points) < 0 === hole ? loop : reversed(loop);
   });
-  return all.flatMap((loop, i) => {
+  return all.flatMap((_, i) => {
     if (around[i].length % 2 === 1) return [];
-    const inner = (j: number) => around[j].length === around[i].length + 1 && around[j].includes(loop);
+    const inner = (j: number) => around[j].length === around[i].length + 1 && around[j].includes(i);
     return [{ outer: wound[i], holes: wound.filter((_, j) => inner(j)) }];
   });
 }

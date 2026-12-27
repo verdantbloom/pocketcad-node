@@ -1,14 +1,17 @@
 import Module, { type Manifold, type ManifoldToplevel } from 'manifold-3d';
 import type { Mat4 } from '../../core/geom/matrix.ts';
 import type { FacetedSolid } from '../../core/geom/mesh.ts';
-import type { BooleanOp, Kernel, Solid } from './port.ts';
+import type { BooleanOp, Kernel, KernelMesh, Solid } from './port.ts';
 
 class ManifoldKernel implements Kernel {
   private readonly wasm: ManifoldToplevel;
   private readonly solids = new Map<number, Manifold>();
   private nextId = 1;
-  /** Facet names of every mesh handed in, by the id manifold reports for its triangles. */
-  private readonly names = new Map<number, string[]>();
+  /** Every mesh handed in, by the id manifold reports for its triangles: which solid it is, and its faces. */
+  private readonly origins = new Map<
+    number,
+    { solid: number } & Pick<FacetedSolid, 'facetNames' | 'facetRims'>
+  >();
 
   constructor(wasm: ManifoldToplevel) {
     this.wasm = wasm;
@@ -25,7 +28,8 @@ class ManifoldKernel implements Kernel {
       faceID: solid.facetOfTriangle,
     });
     const handle = this.keep(new this.wasm.Manifold(mesh));
-    this.names.set(original, solid.facetNames);
+    const { facetNames, facetRims } = solid;
+    this.origins.set(original, { solid: handle.id, facetNames, facetRims });
     return handle;
   }
 
@@ -41,7 +45,7 @@ class ManifoldKernel implements Kernel {
     return this.keep(Manifold.intersection(parts));
   }
 
-  mesh(solid: Solid): FacetedSolid {
+  mesh(solid: Solid): KernelMesh {
     const m = this.get(solid).getMesh64();
     const vertexCount = m.vertProperties.length / m.numProp;
 
@@ -57,8 +61,10 @@ class ManifoldKernel implements Kernel {
     const triangleCount = m.triVerts.length / 3;
     const facetOfTriangle = new Uint32Array(triangleCount);
     const facetNames: string[] = [];
+    const facetRims: (string | undefined)[] = [];
+    const facetSolids: number[] = [];
     for (let run = 0; run < m.runOriginalID.length; run++) {
-      const names = this.names.get(m.runOriginalID[run]);
+      const origin = this.origins.get(m.runOriginalID[run]);
       const facets = new Map<number, number>();
       for (let t = m.runIndex[run] / 3; t < m.runIndex[run + 1] / 3; t++) {
         const source = m.faceID[t];
@@ -67,12 +73,15 @@ class ManifoldKernel implements Kernel {
           facet = facetNames.length;
           facets.set(source, facet);
           // The run keeps two copies of one solid apart, for example a box joined with itself moved.
-          facetNames.push(`${run}/${names?.[source] ?? '?'}`);
+          facetNames.push(`${run}/${origin?.facetNames[source] ?? '?'}`);
+          facetRims.push(origin?.facetRims?.[source]);
+          facetSolids.push(origin?.solid ?? 0);
         }
         facetOfTriangle[t] = facet;
       }
     }
-    return { positions, triangles: m.triVerts.map((v) => target[v]), facetOfTriangle, facetNames };
+    const triangles = m.triVerts.map((v) => target[v]);
+    return { positions, triangles, facetOfTriangle, facetNames, facetRims, facetSolids };
   }
 
   free(solid: Solid): void {

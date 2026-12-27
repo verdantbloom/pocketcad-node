@@ -102,6 +102,38 @@ export interface PadFeature {
   h2?: number;
 }
 
+/**
+ * Where a rim is: at the end at +h, at the end at -h2, or at the sketch plane. A mouth makes the solid wider from
+ * below up to the plane, a foot from above down to it.
+ */
+export type RimPlace = 'top' | 'bottom' | 'mouth' | 'foot';
+interface RimFields {
+  id: string;
+  /** A box, cylinder, extrude or pad, or an earlier rim on one. */
+  input: string;
+  at: RimPlace;
+  /** Whole loops of a pad, by the id of any entity in them. With neither `loops` nor `sides` it is on all. */
+  loops?: string[];
+  /** Single walls. */
+  sides?: string[];
+}
+export interface RoundFeature extends RimFields {
+  type: 'round';
+  r: number;
+  /** Steps of the quarter circle. */
+  segments: number;
+}
+export interface BevelFeature extends RimFields {
+  type: 'bevel';
+  /** Into the end face. */
+  d: number;
+  /** Along the wall. The same as `d` when it is missing. */
+  d2?: number;
+}
+export type RimFeature = RoundFeature | BevelFeature;
+/** What a rim can be on. */
+export type PrismFeature = BoxFeature | CylinderFeature | ExtrudeFeature | PadFeature;
+
 export type Feature =
   | BoxFeature
   | CylinderFeature
@@ -110,7 +142,8 @@ export type Feature =
   | TransformFeature
   | BooleanFeature
   | SketchFeature
-  | PadFeature;
+  | PadFeature
+  | RimFeature;
 export type FeatureType = Feature['type'];
 
 /**
@@ -129,10 +162,18 @@ export interface PcadDocument {
 
 /** Ids of the features a feature is built from. */
 export function inputsOf(f: Feature): string[] {
-  if (f.type === 'transform') return [f.input];
+  if (f.type === 'transform' || isRim(f)) return [f.input];
   if (f.type === 'pad') return [f.sketch];
   if (f.type === 'union' || f.type === 'subtract' || f.type === 'intersect') return f.inputs;
   return [];
+}
+
+export function isRim(f: Feature): f is RimFeature {
+  return f.type === 'round' || f.type === 'bevel';
+}
+
+export function isPrism(f: Feature): f is PrismFeature {
+  return f.type === 'box' || f.type === 'cylinder' || f.type === 'extrude' || f.type === 'pad';
 }
 
 /** Everything but a sketch gives a solid. */

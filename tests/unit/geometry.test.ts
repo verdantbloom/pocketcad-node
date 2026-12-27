@@ -3,9 +3,13 @@ import type { Vec2 } from '../../src/core/doc/types.ts';
 import { transformMatrix } from '../../src/core/geom/matrix.ts';
 import { bounds, closedProblem, volume } from '../../src/core/geom/mesh.ts';
 import { polygonProblem, signedArea, triangulate } from '../../src/core/geom/polygon.ts';
-import { box, cylinder, extrude, sphere } from '../../src/core/geom/primitives.ts';
+import { prism, sphere } from '../../src/core/geom/primitives.ts';
 
 const rad = Math.PI / 180;
+const box = (x: number, y: number, z: number) => prism({ id: 'b', type: 'box', x, y, z });
+const cylinder = (r: number, h: number, segments: number) =>
+  prism({ id: 'c', type: 'cylinder', r, h, segments });
+const extrude = (points: Vec2[], h: number) => prism({ id: 'e', type: 'extrude', points, h });
 const L: Vec2[] = [
   [0, 0],
   [30, 0],

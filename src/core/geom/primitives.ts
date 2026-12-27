@@ -1,6 +1,6 @@
-import type { PadFeature, SketchFeature, Vec2 } from '../doc/types.ts';
-import { toWorld } from '../sketch/curves.ts';
-import { type Loop, profile } from '../sketch/profile.ts';
+import type { PlaneName, PrismFeature, SketchFeature, Vec2 } from '../doc/types.ts';
+import { circleVertices, toWorld } from '../sketch/curves.ts';
+import { type Loop, profile, type Region, reversed } from '../sketch/profile.ts';
 import { cosDeg, sinDeg } from './angle.ts';
 import type { FacetedSolid } from './mesh.ts';
 import { signedArea, triangulate } from './polygon.ts';
@@ -11,6 +11,7 @@ class Builder {
   private readonly triangles: number[] = [];
   private readonly facetOfTriangle: number[] = [];
   private readonly facetNames: string[] = [];
+  private readonly facetRims: (string | undefined)[] = [];
 
   vertex(x: number, y: number, z: number): number {
     this.positions.push(x, y, z);
@@ -18,19 +19,21 @@ class Builder {
   }
 
   /** One flat facet made of the given triangles, counter-clockwise from outside. */
-  facet(name: string, triangles: number[][]): void {
+  facet(name: string, triangles: number[][], rim?: string): void {
     for (const t of triangles) {
       this.triangles.push(t[0], t[1], t[2]);
       this.facetOfTriangle.push(this.facetNames.length);
     }
     this.facetNames.push(name);
+    this.facetRims.push(rim);
   }
 
-  quad(name: string, a: number, b: number, c: number, d: number): void {
-    this.facet(name, [
+  quad(name: string, a: number, b: number, c: number, d: number, rim?: string): void {
+    const halves = [
       [a, b, c],
       [a, c, d],
-    ]);
+    ];
+    this.facet(name, halves, rim);
   }
 
   done(): FacetedSolid {
@@ -39,108 +42,127 @@ class Builder {
       triangles: Uint32Array.from(this.triangles),
       facetOfTriangle: Uint32Array.from(this.facetOfTriangle),
       facetNames: this.facetNames,
+      facetRims: this.facetRims,
     };
   }
 }
 
-/** Centred on x and y, from z = 0 to z. */
-export function box(x: number, y: number, z: number): FacetedSolid {
-  const b = new Builder();
-  const v: number[] = [];
-  for (const pz of [0, z])
-    for (const [sx, sy] of [
-      [-1, -1],
-      [1, -1],
-      [1, 1],
-      [-1, 1],
-    ])
-      v.push(b.vertex((sx * x) / 2, (sy * y) / 2, pz));
-  b.quad('z-', v[0], v[3], v[2], v[1]);
-  b.quad('z+', v[4], v[5], v[6], v[7]);
-  b.quad('y-', v[0], v[1], v[5], v[4]);
-  b.quad('x+', v[1], v[2], v[6], v[5]);
-  b.quad('y+', v[2], v[3], v[7], v[6]);
-  b.quad('x-', v[3], v[0], v[4], v[7]);
-  return b.done();
+/** A prism before it is made solid. Heights count from the plane of its sketch, or from z = 0. */
+export interface Outline {
+  /** Edges are named as in the `sides` of a round or bevel. */
+  regions: Region[];
+  low: number;
+  high: number;
+  plane: PlaneName;
+  offset: number;
+  /** Names of the faces at the two ends, and of the one on the wall of an edge. */
+  bottom: string;
+  top: string;
+  wall: (edge: string) => string;
 }
 
-/** A polygon (either winding) raised from z = 0 to z = h. `side` names the wall on edge i of the input. */
-function prism(points: Vec2[], h: number, side: (edge: number) => string): FacetedSolid {
-  const n = points.length;
-  const reversed = signedArea(points) < 0;
-  const ring = reversed ? [...points].reverse() : points;
-  const b = new Builder();
-  const bottom = ring.map(([x, y]) => b.vertex(x, y, 0));
-  const top = ring.map(([x, y]) => b.vertex(x, y, h));
-  const cap = triangulate(ring);
-  b.facet(
-    'bottom',
-    cap.map(([i, j, k]) => [bottom[k], bottom[j], bottom[i]]),
-  );
-  b.facet(
-    'top',
-    cap.map(([i, j, k]) => [top[i], top[j], top[k]]),
-  );
-  for (let i = 0; i < n; i++) {
-    const j = (i + 1) % n;
-    // Reversing the points also reverses the edges: edge i of the ring was edge n-2-i of the input.
-    const edge = reversed ? (2 * n - 2 - i) % n : i;
-    b.quad(side(edge), bottom[i], bottom[j], top[j], top[i]);
-  }
-  return b.done();
-}
-
-/**
- * The profile of a sketch, filled from h2 below its plane to h above it. Throws ProfileError when the sketch
- * has no closed outline.
- */
-export function pad(sketch: SketchFeature, f: Pick<PadFeature, 'h' | 'h2'>): FacetedSolid {
-  const offset = sketch.offset ?? 0;
-  const [low, high] = [offset - (f.h2 ?? 0), offset + f.h];
-  const b = new Builder();
-  for (const { outer, holes } of profile(sketch)) {
-    const loops: Loop[] = [outer, ...holes];
-    const flat = loops.flatMap((loop) => loop.points);
-    // The three sketch frames are right-handed, so counter-clockwise stays counter-clockwise.
-    const [bottom, top] = [low, high].map((w) =>
-      flat.map(([x, y]) => b.vertex(...toWorld(sketch.plane, x, y, w))),
-    );
-    const cap = triangulate(
-      outer.points,
-      holes.map((hole) => hole.points),
-    );
-    b.facet(
-      'bottom',
-      cap.map(([i, j, k]) => [bottom[k], bottom[j], bottom[i]]),
-    );
-    b.facet(
-      'top',
-      cap.map(([i, j, k]) => [top[i], top[j], top[k]]),
-    );
-    let first = 0;
-    for (const { points, sources } of loops) {
-      points.forEach((_, e) => {
-        const i = first + e;
-        const j = first + ((e + 1) % points.length);
-        b.quad(`side:${sources[e]}`, bottom[i], bottom[j], top[j], top[i]);
-      });
-      first += points.length;
+/** Throws ProfileError when the sketch of a pad has no closed outline. */
+export function outlineOf(f: PrismFeature, sketch?: SketchFeature): Outline {
+  const base = { low: 0, plane: 'XY', offset: 0, bottom: 'bottom', top: 'top' } as const;
+  const wall = (edge: string) => `side:${edge}`;
+  const one = (points: Vec2[], sources: string[]): Region[] => [{ outer: { points, sources }, holes: [] }];
+  switch (f.type) {
+    case 'pad': {
+      if (!sketch) throw new Error('a pad needs its sketch');
+      const { plane, offset = 0 } = sketch;
+      return { ...base, regions: profile(sketch), low: -(f.h2 ?? 0), high: f.h, plane, offset, wall };
+    }
+    case 'box': {
+      const [x, y] = [f.x / 2, f.y / 2];
+      const corners: Vec2[] = [
+        [-x, -y],
+        [x, -y],
+        [x, y],
+        [-x, y],
+      ];
+      const regions = one(corners, ['y-', 'x+', 'y+', 'x-']);
+      return { ...base, regions, high: f.z, bottom: 'z-', top: 'z+', wall: (edge) => edge };
+    }
+    case 'cylinder': {
+      // Vertex k is at angle 360*k/n.
+      const ring = circleVertices([0, 0], f.r, f.segments);
+      const sources = ring.map(() => 'side');
+      return { ...base, regions: one(ring, sources), high: f.h, wall: (edge) => edge };
+    }
+    case 'extrude': {
+      // Edges are counted in the order the points are written, also when those run clockwise.
+      const written: Loop = { points: f.points, sources: f.points.map((_, k) => String(k)) };
+      const outer = signedArea(f.points) < 0 ? reversed(written) : written;
+      return { ...base, regions: [{ outer, holes: [] }], high: f.h, wall };
     }
   }
+}
+
+/** All loops of an outline in one list: each outer loop, followed by its holes. */
+export function loopsOf(outline: Outline): Loop[] {
+  return outline.regions.flatMap(({ outer, holes }) => [outer, ...holes]);
+}
+
+/** One section of a prism, with its loops in the order of `loopsOf`. */
+export interface Level {
+  w: number;
+  loops: Loop[];
+}
+
+/** For loop l, edge k and the layer above level i: the id of the round or bevel that made this face, if one did. */
+type RimAt = (l: number, k: number, i: number) => string | undefined;
+
+/** The solid between sections, from the lowest up. Each edge makes one flat face between two of them. */
+export function stack(outline: Outline, levels: Level[], rimAt?: RimAt): FacetedSolid {
+  const { regions, plane, offset, bottom, top, wall } = outline;
+  const b = new Builder();
+  // The three sketch frames are right-handed, so counter-clockwise stays counter-clockwise.
+  const at = levels.map(({ w, loops }) =>
+    loops.map(({ points }) => points.map(([x, y]) => b.vertex(...toWorld(plane, x, y, offset + w)))),
+  );
+  const [first, last] = [levels[0].loops, levels[levels.length - 1].loops];
+  let l = 0;
+  for (const { holes } of regions) {
+    const [from, to] = [l, l + 1 + holes.length];
+    // Each end gets triangles of its own: those of one section can overlap in another.
+    const cap = (loops: Loop[]) => {
+      const [outer, ...inner] = loops.slice(from, to).map((loop) => loop.points);
+      return triangulate(outer, inner);
+    };
+    const [low, high] = [at[0], at[at.length - 1]].map((ids) => ids.slice(from, to).flat());
+    const under = cap(first);
+    const same = first.slice(from, to).every((loop, i) => loop === last[from + i]);
+    b.facet(
+      bottom,
+      under.map(([i, j, k]) => [low[k], low[j], low[i]]),
+    );
+    b.facet(
+      top,
+      (same ? under : cap(last)).map(([i, j, k]) => [high[i], high[j], high[k]]),
+    );
+    l = to;
+  }
+  for (let i = 0; i + 1 < at.length; i++)
+    at[i].forEach((lower, l) => {
+      const upper = at[i + 1][l];
+      lower.forEach((v, k) => {
+        const next = (k + 1) % lower.length;
+        const edge = first[l].sources[k];
+        const rim = rimAt?.(l, k, i);
+        b.quad(rim === undefined ? wall(edge) : `rim:${edge}`, v, lower[next], upper[next], upper[k], rim);
+      });
+    });
   return b.done();
 }
 
-export function extrude(points: Vec2[], h: number): FacetedSolid {
-  return prism(points, h, (edge) => `side:${edge}`);
-}
-
-/** Regular prism on +Z; vertex k is at angle 360*k/n. */
-export function cylinder(r: number, h: number, segments: number): FacetedSolid {
-  const ring = Array.from({ length: segments }, (_, k): Vec2 => {
-    const angle = (360 * k) / segments;
-    return [r * cosDeg(angle), r * sinDeg(angle)];
-  });
-  return prism(ring, h, () => 'side');
+/** A box, cylinder, extrude or pad without rounds and bevels. */
+export function prism(f: PrismFeature, sketch?: SketchFeature): FacetedSolid {
+  const outline = outlineOf(f, sketch);
+  const loops = loopsOf(outline);
+  return stack(outline, [
+    { w: outline.low, loops },
+    { w: outline.high, loops },
+  ]);
 }
 
 /** UV sphere: n meridians, ceil(n/2) bands, single vertices at the poles. */

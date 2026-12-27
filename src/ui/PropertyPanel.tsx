@@ -1,6 +1,7 @@
 import { editSketch } from '../app/sketch.ts';
 import { deleteFeature, doc, editFeature, selectedId, setRoot } from '../app/store.ts';
-import { findFeature, padOf, withoutFeature } from '../core/doc/edit.ts';
+import { findFeature, withoutFeature } from '../core/doc/edit.ts';
+import { partsOf } from '../core/doc/rims.ts';
 import {
   type BooleanFeature,
   type Feature,
@@ -212,9 +213,13 @@ function Fields(props: { f: Feature }) {
           <PadForm sketch={f} />
         </>
       );
+    case 'round':
+    case 'bevel':
+      return null;
     default: {
-      const pad = padOf(doc.value, f);
-      if (!pad) return <Inputs f={f} />;
+      const parts = partsOf(doc.value, f);
+      if (!parts) return <Inputs f={f} />;
+      const { pad, rims } = parts;
       return (
         <>
           <PadFields f={pad} cut={f.type === 'subtract'} />
@@ -223,7 +228,7 @@ function Fields(props: { f: Feature }) {
             names
             value={f.inputs[0]}
             options={earlier(pad).map(asOption)}
-            onSelect={(base) => edit(f, { inputs: [base, pad.id] })}
+            onSelect={(base) => edit(f, { inputs: [base, rims.at(-1)?.id ?? pad.id] })}
           />
         </>
       );

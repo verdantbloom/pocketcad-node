@@ -1,6 +1,7 @@
 import type {
   ArcEntity,
   CurveEntity,
+  LineEntity,
   PlaneName,
   SketchConstraint,
   SketchEntity,
@@ -76,7 +77,7 @@ export class Drawing {
     return id;
   }
 
-  arc(center: string, start: string, end: string, construction = false): string {
+  arc(center: string, start: string, end: string, construction = false, segments = ARC_SEGMENTS): string {
     const id = this.freshId('a');
     this.entities.push({
       id,
@@ -84,7 +85,7 @@ export class Drawing {
       center,
       start,
       end,
-      segments: ARC_SEGMENTS,
+      segments,
       ...(construction && { construction }),
     });
     return id;
@@ -100,6 +101,25 @@ export class Drawing {
       ...(!driving && { driving }),
     });
     return id;
+  }
+
+  /** Lets a line end in another point. */
+  moveEnd(id: string, from: string, to: string): void {
+    const i = this.entities.findIndex((e) => e.id === id);
+    const e = this.entities[i];
+    if (e.type === 'line') this.entities[i] = { ...e, ...(e.a === from ? { a: to } : { b: to }) };
+  }
+
+  /** Before a line is cut short: what is about its full length goes over to a construction line of that length. */
+  keepFullSide(line: LineEntity): void {
+    const aboutLength = (k: SketchConstraint) =>
+      (k.type === 'equal' || k.type === 'midpoint') && k.refs.includes(line.id);
+    if (!this.constraints.some(aboutLength)) return;
+    const full = this.line(line.a, line.b, true);
+    this.constraints.forEach((k, i) => {
+      if (aboutLength(k))
+        this.constraints[i] = { ...k, refs: k.refs.map((id) => (id === line.id ? full : id)) };
+    });
   }
 
   done(): SketchFeature {

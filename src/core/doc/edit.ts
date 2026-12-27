@@ -1,10 +1,19 @@
 import { newSketch } from '../sketch/edit.ts';
-import type { BooleanFeature, Feature, FeatureType, PadFeature, PcadDocument, PlaneName } from './types.ts';
-import { inputsOf, isSolid } from './types.ts';
+import { chainEnd, chainOf, partsOf, redirected } from './rims.ts';
+import type {
+  BooleanFeature,
+  Feature,
+  FeatureType,
+  PadFeature,
+  PcadDocument,
+  PlaneName,
+  RimFeature,
+} from './types.ts';
+import { inputsOf, isRim, isSolid } from './types.ts';
 import { atLowestVersion } from './version.ts';
 
 /** Types that can be added with nothing but starting values. */
-export type SimpleType = Exclude<FeatureType, 'sketch' | 'pad'>;
+export type SimpleType = Exclude<FeatureType, 'sketch' | 'pad' | 'round' | 'bevel'>;
 
 export function newDocument(): PcadDocument {
   return {
@@ -20,12 +29,18 @@ export function findFeature(doc: PcadDocument, id: string): Feature | undefined 
   return doc.features.find((f) => f.id === id);
 }
 
-/** Copy of the document with some fields of one feature replaced. The result is not validated. */
+/**
+ * Copy of the document with some fields of one feature replaced. A field set to undefined goes away. The result is
+ * not validated.
+ */
 export function withFields(doc: PcadDocument, id: string, fields: Record<string, unknown>): PcadDocument {
-  return {
-    ...doc,
-    features: doc.features.map((f) => (f.id === id ? ({ ...f, ...fields } as Feature) : f)),
+  const change = (f: Feature) => {
+    const all = Object.entries({ ...f, ...fields });
+    return Object.fromEntries(
+      all.filter(([key, v]) => v !== undefined || !(key in fields)),
+    ) as unknown as Feature;
   };
+  return { ...doc, features: doc.features.map((f) => (f.id === id ? change(f) : f)) };
 }
 
 function freeId(doc: PcadDocument, type: FeatureType): string {
@@ -105,26 +120,48 @@ export function addPad(
 }
 
 /**
- * The pad of a pocket, or of a pad joined to the part: a boolean whose only tool is the pad right before it,
- * which nothing else uses. The app shows the two as one step. Nothing in the file marks them.
+ * The feature a new round or bevel of a step goes on, or undefined when the step has no outline of its own. For a
+ * pocket or a joined pad that is the pad, with what is on it already, and not the boolean: edges are treated first.
  */
-export function padOf(doc: PcadDocument, f: Feature | undefined): PadFeature | undefined {
-  if ((f?.type !== 'subtract' && f?.type !== 'union') || f.inputs.length !== 2) return undefined;
-  const pad = doc.features[doc.features.indexOf(f) - 1];
-  if (pad?.type !== 'pad' || f.inputs[1] !== pad.id || doc.root === pad.id) return undefined;
-  const users = doc.features.filter((g) => inputsOf(g).includes(pad.id));
-  return users.length === 1 ? pad : undefined;
+export function rimBase(doc: PcadDocument, f: Feature): Feature | undefined {
+  const parts = partsOf(doc, f);
+  if (parts) return parts.rims.at(-1) ?? parts.pad;
+  return chainOf(doc, f) && chainEnd(doc, f);
+}
+
+/** `id` and `input` are filled in. */
+export type NewRim = RimFeature extends infer R
+  ? R extends RimFeature
+    ? Omit<R, 'id' | 'input'>
+    : never
+  : never;
+
+/** Puts a round or bevel right after `base`. Everything that used `base` uses the new feature instead. */
+export function addRim(doc: PcadDocument, base: string, rim: NewRim): { doc: PcadDocument; id: string } {
+  const id = freeId(doc, rim.type);
+  const { type, ...fields } = rim;
+  const feature = { id, type, input: base, ...fields } as RimFeature;
+  const next = redirected(doc, base, id);
+  const at = doc.features.findIndex((f) => f.id === base) + 1;
+  return { doc: atLowestVersion({ ...next, features: next.features.toSpliced(at, 0, feature) }), id };
 }
 
 /** The document without one step, or undefined when something else needs it or no solid would be left. */
 export function withoutFeature(doc: PcadDocument, id: string): PcadDocument | undefined {
   const f = findFeature(doc, id);
-  if (!f || doc.features.some((g) => inputsOf(g).includes(id))) return undefined;
-  const pad = padOf(doc, f);
-  const features = doc.features.filter((g) => g !== f && g !== pad);
+  if (!f) return undefined;
+  // What was built on a round or bevel goes on without it.
+  if (isRim(f)) {
+    const next = redirected(doc, id, f.input);
+    return atLowestVersion({ ...next, features: next.features.filter((g) => g.id !== id) });
+  }
+  if (doc.features.some((g) => inputsOf(g).includes(id))) return undefined;
+  const parts = partsOf(doc, f);
+  const own: Feature[] = parts ? [f, parts.pad, ...parts.rims] : [f];
+  const features = doc.features.filter((g) => !own.includes(g));
   const last = features.findLast(isSolid);
   if (!last) return undefined;
-  const root = doc.root !== id ? doc.root : pad ? inputsOf(f)[0] : last.id;
+  const root = doc.root !== id ? doc.root : parts ? inputsOf(f)[0] : last.id;
   return atLowestVersion({ ...doc, features, root });
 }
 
