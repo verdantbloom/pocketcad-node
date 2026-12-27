@@ -91,3 +91,15 @@ export function bounds(mesh: Mesh): Box3 {
   }
   return [min, max];
 }
+
+export function surfaceArea(mesh: Mesh): number {
+  const { positions: p, triangles: t } = mesh;
+  let double = 0;
+  for (let i = 0; i < t.length; i += 3) {
+    const [a, b, c] = [3 * t[i], 3 * t[i + 1], 3 * t[i + 2]];
+    const [ux, uy, uz] = [0, 1, 2].map((k) => p[b + k] - p[a + k]);
+    const [vx, vy, vz] = [0, 1, 2].map((k) => p[c + k] - p[a + k]);
+    double += Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
+  }
+  return double / 2;
+}

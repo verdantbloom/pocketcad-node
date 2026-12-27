@@ -1,5 +1,5 @@
 /** Error codes from the shared format (SPEC.md), plus E_KERNEL for a failure inside the geometry kernel. */
-export type ErrorCode = 'E_INVALID' | 'E_EMPTY_RESULT' | 'E_KERNEL';
+export type ErrorCode = 'E_INVALID' | 'E_UNSUPPORTED' | 'E_PROFILE' | 'E_EMPTY_RESULT' | 'E_KERNEL';
 
 export interface Diagnostic {
   severity: 'error';
@@ -8,6 +8,8 @@ export interface Diagnostic {
   featureId?: string;
   /** Field inside the feature, for example `x` or `points`. */
   field?: string;
+  /** Entity or constraint inside a sketch. */
+  part?: string;
   message: string;
 }
 

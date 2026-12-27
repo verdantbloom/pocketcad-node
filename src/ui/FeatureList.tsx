@@ -1,7 +1,18 @@
 import { geometry } from '../app/geometry.ts';
 import { addFeature, deleteLastFeature, doc, selectedId } from '../app/store.ts';
-import type { FeatureType } from '../core/doc/types.ts';
+import type { SimpleType } from '../core/doc/edit.ts';
 import { S } from './strings.ts';
+
+const SIMPLE: SimpleType[] = [
+  'box',
+  'cylinder',
+  'sphere',
+  'extrude',
+  'transform',
+  'union',
+  'subtract',
+  'intersect',
+];
 
 export function FeatureList() {
   const g = geometry.value;
@@ -40,7 +51,7 @@ export function FeatureList() {
       </button>
       <h3>{S.addStep}</h3>
       <div class="palette">
-        {(Object.keys(S.types) as FeatureType[]).map((type) => (
+        {SIMPLE.map((type) => (
           <button type="button" key={type} onClick={() => addFeature(type)}>
             {S.types[type]}
           </button>

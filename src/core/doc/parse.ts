@@ -1,6 +1,7 @@
 import { PcadError } from '../errors.ts';
 import type { PcadDocument } from './types.ts';
 import { validateDocument } from './validate.ts';
+import { atLowestVersion } from './version.ts';
 
 /** Turns an already parsed JSON value into a document, or throws PcadError with every problem. */
 export function toDocument(value: unknown): PcadDocument {
@@ -25,7 +26,7 @@ export function parseDocument(text: string): PcadDocument {
   return toDocument(value);
 }
 
-/** Unknown fields are ordinary properties of the document, so they are written back unchanged. */
+/** In the lowest version that fits. Unknown fields are ordinary properties, so they are written back unchanged. */
 export function serialiseDocument(doc: PcadDocument): string {
-  return `${JSON.stringify(doc, null, 2)}\n`;
+  return `${JSON.stringify(atLowestVersion(doc), null, 2)}\n`;
 }

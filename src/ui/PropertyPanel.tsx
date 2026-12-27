@@ -148,6 +148,9 @@ function Fields(props: { f: Feature }) {
           <Vector f={f} field="rotate" label={S.rotate} unit={S.degrees} value={f.rotate} />
         </>
       );
+    case 'sketch':
+    case 'pad':
+      return null;
     default:
       return <Inputs f={f} />;
   }

@@ -143,3 +143,33 @@ test('star-shaped polygons of either winding extrude to area times height', () =
     }),
   );
 });
+
+test('an outline with holes in any place is cut into triangles that add up', () => {
+  const ring = (cx: number, cy: number, radii: number[]) =>
+    radii.map((r, i): Vec2 => {
+      const angle = (2 * Math.PI * i) / radii.length;
+      return [cx + r * Math.cos(angle), cy + r * Math.sin(angle)];
+    });
+  const hole = fc.array(fc.double({ min: 0.5, max: 4.9, noNaN: true }), { minLength: 3, maxLength: 12 });
+  fc.assert(
+    fc.property(fc.array(fc.option(hole), { minLength: 1, maxLength: 16 }), (cells) => {
+      // One hole at most in each cell of 10 by 10, so that they never meet.
+      const outline: Vec2[] = [
+        [0, 0],
+        [40, 0],
+        [40, 40],
+        [0, 40],
+      ];
+      const holes = cells.flatMap((radii, i) =>
+        radii ? [ring(5 + 10 * (i % 4), 5 + 10 * Math.floor(i / 4), radii).reverse()] : [],
+      );
+      const points = [...outline, ...holes.flat()];
+      const triangles = triangulate(outline, holes);
+      expect(triangles).toHaveLength(points.length + 2 * holes.length - 2);
+      const areas = triangles.map((t) => signedArea(t.map((i) => points[i])));
+      expect(Math.min(...areas)).toBeGreaterThan(0);
+      const expected = 1600 + holes.reduce((sum, h) => sum + signedArea(h), 0);
+      expect(areas.reduce((a, b) => a + b)).toBeCloseTo(expected, 8);
+    }),
+  );
+});

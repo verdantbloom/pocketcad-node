@@ -2,7 +2,7 @@ import { newDocument } from '../core/doc/edit.ts';
 import { parseDocument, serialiseDocument } from '../core/doc/parse.ts';
 import { PcadError } from '../core/errors.ts';
 import { buildStl } from './geometry.ts';
-import { changed, doc, notice, openDocument } from './store.ts';
+import { changed, doc, markSaved, notice, openDocument } from './store.ts';
 
 function mayDiscard(): boolean {
   return !changed.value || window.confirm('Discard the changes that are not saved?');
@@ -48,7 +48,7 @@ function download(content: BlobPart, type: string, extension: string): void {
 
 export function save(): void {
   download(serialiseDocument(doc.value), 'application/json', 'pcad');
-  changed.value = false;
+  markSaved();
 }
 
 export async function exportStl(): Promise<void> {

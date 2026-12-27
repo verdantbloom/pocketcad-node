@@ -36,6 +36,8 @@ export const S = {
     cylinder: 'Cylinder',
     sphere: 'Sphere',
     extrude: 'Extrude',
+    sketch: 'Sketch',
+    pad: 'Pad',
     transform: 'Move / turn',
     union: 'Union',
     subtract: 'Subtract',

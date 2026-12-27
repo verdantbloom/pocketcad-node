@@ -1,46 +1,27 @@
 import type { Diagnostic } from '../errors.ts';
 import { polygonProblem } from '../geom/polygon.ts';
+import { checkSketch } from '../sketch/validate.ts';
+import {
+  finite,
+  ID,
+  ID_RULE,
+  isObject,
+  numberProblem,
+  type Obj,
+  type Report,
+  segments,
+  show,
+} from './check.ts';
 import type { Vec2 } from './types.ts';
 
-const ID = /^[A-Za-z0-9_.-]{1,64}$/;
-export const MIN_SEGMENTS = 3;
-export const MAX_SEGMENTS = 1024;
-
-type Obj = Record<string, unknown>;
-type Report = (message: string, field?: string) => void;
-
-function isObject(v: unknown): v is Obj {
-  return typeof v === 'object' && v !== null && !Array.isArray(v);
-}
-
-/** Short text for a bad value, safe to put in a message. */
-function show(v: unknown): string {
-  if (v === undefined) return 'missing';
-  if (typeof v === 'number') return String(v);
-  const text = JSON.stringify(v);
-  return text.length > 40 ? `${text.slice(0, 37)}...` : text;
-}
-
-function numberProblem(v: unknown): string | undefined {
-  if (v === undefined) return 'is missing';
-  if (typeof v !== 'number') return `must be a number, not ${show(v)}`;
-  if (!Number.isFinite(v)) return 'must be a finite number';
-  return undefined;
-}
+/** Capabilities of version 2 this app has. */
+const CAPABILITIES = new Set(['sketch']);
 
 function size(f: Obj, field: string, report: Report): void {
   const v = f[field];
   const problem = numberProblem(v);
   if (problem) report(`"${field}" ${problem}`, field);
   else if ((v as number) <= 0) report(`"${field}" must be greater than 0, not ${v}`, field);
-}
-
-function segments(f: Obj, report: Report): void {
-  const v = f.segments;
-  const problem = numberProblem(v);
-  if (problem) report(`"segments" ${problem}`, 'segments');
-  else if (!Number.isInteger(v) || (v as number) < MIN_SEGMENTS || (v as number) > MAX_SEGMENTS)
-    report(`"segments" must be a whole number from ${MIN_SEGMENTS} to ${MAX_SEGMENTS}, not ${v}`, 'segments');
 }
 
 function vec3(f: Obj, field: string, report: Report): void {
@@ -77,7 +58,7 @@ function points(f: Obj, report: Report): void {
   if (problem) report(problem, 'points');
 }
 
-type RefCheck = (id: unknown, field: string, report: Report) => void;
+type RefCheck = (id: unknown, field: string, report: Report, kind?: 'solid' | 'sketch') => void;
 
 function inputs(f: Obj, report: Report, ref: RefCheck): void {
   const v = f.inputs;
@@ -92,6 +73,18 @@ function inputs(f: Obj, report: Report, ref: RefCheck): void {
     else ref(id, 'inputs', report);
     seen.add(id);
   }
+}
+
+function pad(f: Obj, report: Report, ref: RefCheck): void {
+  ref(f.sketch, 'sketch', report, 'sketch');
+  const h = finite(f, 'h', report);
+  const h2 = f.h2 === undefined ? 0 : finite(f, 'h2', report);
+  for (const [name, v] of [
+    ['h', h],
+    ['h2', h2],
+  ] as const)
+    if (v !== undefined && v < 0) report(`"${name}" must not be negative, it is ${v}`, name);
+  if (h === 0 && h2 === 0) report('"h" and "h2" must not both be 0', 'h');
 }
 
 type Check = (f: Obj, report: Report, ref: RefCheck) => void;
@@ -110,14 +103,14 @@ const CHECKS = new Map<unknown, Check>([
     (f, r) => {
       size(f, 'r', r);
       size(f, 'h', r);
-      segments(f, r);
+      segments(f, 3, r);
     },
   ],
   [
     'sphere',
     (f, r) => {
       size(f, 'r', r);
-      segments(f, r);
+      segments(f, 3, r);
     },
   ],
   [
@@ -140,13 +133,19 @@ const CHECKS = new Map<unknown, Check>([
   ['intersect', inputs],
 ]);
 
-/** Checks a parsed JSON value against the version 1 rules. Returns every problem found; empty means valid. */
+const VERSION_2 = new Map<unknown, Check>([
+  ['sketch', checkSketch],
+  ['pad', pad],
+]);
+
+/** Checks a parsed JSON value against the rules of its version. Returns every problem found; empty means valid. */
 export function validateDocument(value: unknown): Diagnostic[] {
   const out: Diagnostic[] = [];
-  const invalid = (message: string, featureId?: string, field?: string) => {
+  const invalid = (message: string, featureId?: string, field?: string, part?: string) => {
     const d: Diagnostic = { severity: 'error', code: 'E_INVALID', message };
     if (featureId !== undefined) d.featureId = featureId;
     if (field !== undefined) d.field = field;
+    if (part !== undefined) d.part = part;
     out.push(d);
   };
 
@@ -158,10 +157,24 @@ export function validateDocument(value: unknown): Diagnostic[] {
     invalid(`This is not a pocketcad document: "format" is ${show(value.format)}, expected "pocketcad".`);
     return out;
   }
-  if (value.version !== 1) {
-    invalid(`Unsupported "version" ${show(value.version)}: this app reads version 1 documents.`);
+  if (value.version !== 1 && value.version !== 2) {
+    invalid(`Unsupported "version" ${show(value.version)}: this app reads versions 1 and 2.`);
     return out;
   }
+  // A file that needs more than this app has is refused before anything in it is judged.
+  const requires = value.version === 2 ? (value.requires ?? []) : [];
+  if (!Array.isArray(requires) || !requires.every((r) => typeof r === 'string')) {
+    invalid('"requires" must be a list of names.');
+    return out;
+  }
+  for (const name of new Set(requires))
+    if (!CAPABILITIES.has(name))
+      out.push({
+        severity: 'error',
+        code: 'E_UNSUPPORTED',
+        message: `This file needs ${show(name)}, which this app does not have yet.`,
+      });
+  if (out.length > 0) return out;
   if (value.name !== undefined && typeof value.name !== 'string') invalid('"name" must be text.');
   if (!Array.isArray(value.features)) {
     invalid('"features" must be a list.');
@@ -169,7 +182,7 @@ export function validateDocument(value: unknown): Diagnostic[] {
   }
 
   const allIds = new Set<unknown>(value.features.map((f) => (isObject(f) ? f.id : undefined)));
-  const earlier = new Set<unknown>();
+  const earlier = new Map<unknown, 'solid' | 'sketch'>();
   value.features.forEach((f: unknown, index) => {
     if (!isObject(f)) {
       invalid(`Feature number ${index + 1} must be an object.`);
@@ -177,28 +190,34 @@ export function validateDocument(value: unknown): Diagnostic[] {
     }
     const id = typeof f.id === 'string' ? f.id : undefined;
     const label = id === undefined ? `Feature number ${index + 1}` : `Feature "${id}"`;
-    const report: Report = (message, field) => invalid(`${label}: ${message}.`, id, field);
+    const report: Report = (message, field, part) => invalid(`${label}: ${message}.`, id, field, part);
 
-    if (id === undefined || !ID.test(id))
-      report(`"id" must be 1 to 64 letters, digits, "_", "." or "-", not ${show(f.id)}`, 'id');
+    if (id === undefined || !ID.test(id)) report(`${ID_RULE}, not ${show(f.id)}`, 'id');
     else if (earlier.has(id)) report('this id is used by more than one feature', 'id');
 
-    const ref: RefCheck = (input, field, rep) => {
+    const ref: RefCheck = (input, field, rep, wanted = 'solid') => {
       if (typeof input !== 'string') rep(`"${field}" must name a feature, not ${show(input)}`, field);
-      else if (earlier.has(input)) return;
-      else if (input === id) rep(`input "${input}" is the feature itself`, field);
+      else if (earlier.has(input)) {
+        if (earlier.get(input) !== wanted)
+          rep(`"${input}" is ${wanted === 'sketch' ? 'not a sketch' : 'a sketch, not a solid'}`, field);
+      } else if (input === id) rep(`input "${input}" is the feature itself`, field);
       else if (allIds.has(input))
         rep(`input "${input}" comes later in the list; inputs must come earlier`, field);
       else rep(`input "${input}" does not exist`, field);
     };
-    const check = CHECKS.get(f.type);
+    const newer = value.version === 2 ? VERSION_2.get(f.type) : undefined;
+    const check = CHECKS.get(f.type) ?? newer;
+    if (newer && !requires.includes('sketch'))
+      report(`the file uses a ${f.type} but does not list "sketch" in "requires"`, 'type');
     if (check) check(f, report, ref);
     else report(`unknown feature type ${show(f.type)}`, 'type');
-    if (id !== undefined) earlier.add(id);
+    if (id !== undefined && !earlier.has(id)) earlier.set(id, f.type === 'sketch' ? 'sketch' : 'solid');
   });
 
   if (value.root === undefined) invalid('"root" is missing: it must name the feature to show.');
   else if (typeof value.root !== 'string' || !earlier.has(value.root))
     invalid(`"root" names ${show(value.root)}, which is not a feature in this document.`);
+  else if (earlier.get(value.root) === 'sketch')
+    invalid(`"root" names ${show(value.root)}, which is a sketch, not a solid.`);
   return out;
 }

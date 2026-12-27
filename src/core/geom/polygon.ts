@@ -108,12 +108,63 @@ function foldsBack(a: Vec2, b: Vec2, c: Vec2): boolean {
   return turn(a, b, c) === 0 && (a[0] - b[0]) * (c[0] - b[0]) + (a[1] - b[1]) * (c[1] - b[1]) > 0;
 }
 
+/** Is the direction from ring corner b to p inside the corner a, b, c of a counter-clockwise ring? */
+function inCorner(a: Vec2, b: Vec2, c: Vec2, p: Vec2): boolean {
+  if (turn(a, b, c) > 0) return turn(b, p, a) > 0 && turn(p, b, c) > 0;
+  return !(turn(b, p, c) >= 0 && turn(p, b, a) >= 0);
+}
+
+/**
+ * Cuts the region from its outline to each hole, which leaves one ring that visits the ends of every cut
+ * twice. Holes run clockwise. All loops are lists of indices into `points`.
+ */
+function joinHoles(points: Vec2[], outer: number[], holes: number[][]): number[] {
+  const rightmost = (hole: number[]) =>
+    hole.reduce((best, _, i) => (points[hole[i]][0] > points[hole[best]][0] ? i : best), 0);
+  const waiting = holes
+    .map((hole) => ({ hole, from: rightmost(hole) }))
+    .sort((g, h) => points[h.hole[h.from]][0] - points[g.hole[g.from]][0]);
+  let ring = outer;
+  waiting.forEach(({ hole, from }, w) => {
+    const m = points[hole[from]];
+    const walls = [ring, ...waiting.slice(w).map((h) => h.hole)];
+    const isFree = (p: Vec2) =>
+      walls.every((wall) =>
+        wall.every((v, i) => {
+          const a = points[v];
+          const b = points[wall[(i + 1) % wall.length]];
+          if (same(a, m) || same(b, m) || same(a, p) || same(b, p)) return true;
+          return !segmentsMeet(m, p, a, b);
+        }),
+      );
+    const gap = (i: number) => Math.hypot(points[ring[i]][0] - m[0], points[ring[i]][1] - m[1]);
+    const n = ring.length;
+    const nearest = ring.map((_, i) => ({ i, gap: gap(i) })).sort((p, q) => p.gap - q.gap);
+    const to = nearest.find(({ i }) => {
+      const p = points[ring[i]];
+      return inCorner(points[ring[(i + n - 1) % n]], p, points[ring[(i + 1) % n]], m) && isFree(p);
+    })?.i;
+    if (to === undefined) throw new Error('A hole could not be joined to its outline.');
+    const around = [...hole.slice(from), ...hole.slice(0, from + 1)];
+    ring = [...ring.slice(0, to + 1), ...around, ...ring.slice(to)];
+  });
+  return ring;
+}
+
 /**
  * Splits a simple counter-clockwise polygon into triangles by cutting off ears. Points in the middle of a
- * straight side stay in the result, and no triangle has zero area.
+ * straight side stay in the result, and no triangle has zero area. `holes` are clockwise polygons inside it;
+ * indices count through the outline first and then through each hole.
  */
-export function triangulate(points: Vec2[]): Vec3i[] {
-  const ring = points.map((_, i) => i);
+export function triangulate(outline: Vec2[], holes: Vec2[][] = []): Vec3i[] {
+  const points = [...outline, ...holes.flat()];
+  let next = outline.length;
+  const inner = holes.map((hole) => hole.map(() => next++));
+  const ring = joinHoles(
+    points,
+    outline.map((_, i) => i),
+    inner,
+  );
   const out: Vec3i[] = [];
   let i = 0;
   let misses = 0;
@@ -147,9 +198,13 @@ function isEar(points: Vec2[], ring: number[], ia: number, ib: number, ic: numbe
   const b = points[ib];
   const c = points[ic];
   if (turn(a, b, c) <= 0) return false;
+  const [left, right] = [Math.min(a[0], b[0], c[0]), Math.max(a[0], b[0], c[0])];
+  const [low, high] = [Math.min(a[1], b[1], c[1]), Math.max(a[1], b[1], c[1])];
   for (const k of ring) {
-    if (k === ia || k === ib || k === ic) continue;
     const p = points[k];
+    if (p[0] < left || p[0] > right || p[1] < low || p[1] > high) continue;
+    // Where the ring was cut open to reach a hole, a corner is there twice. Its twin is not in the way.
+    if (same(p, a) || same(p, b) || same(p, c)) continue;
     if (turn(a, b, p) >= 0 && turn(b, c, p) >= 0 && turn(c, a, p) >= 0) return false;
   }
   return true;

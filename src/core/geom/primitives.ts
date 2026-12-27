@@ -1,4 +1,6 @@
-import type { Vec2 } from '../doc/types.ts';
+import type { PadFeature, SketchFeature, Vec2 } from '../doc/types.ts';
+import { toWorld } from '../sketch/curves.ts';
+import { type Loop, profile } from '../sketch/profile.ts';
 import { cosDeg, sinDeg } from './angle.ts';
 import type { FacetedSolid } from './mesh.ts';
 import { signedArea, triangulate } from './polygon.ts';
@@ -84,6 +86,46 @@ function prism(points: Vec2[], h: number, side: (edge: number) => string): Facet
     // Reversing the points also reverses the edges: edge i of the ring was edge n-2-i of the input.
     const edge = reversed ? (2 * n - 2 - i) % n : i;
     b.quad(side(edge), bottom[i], bottom[j], top[j], top[i]);
+  }
+  return b.done();
+}
+
+/**
+ * The profile of a sketch, filled from h2 below its plane to h above it. Throws ProfileError when the sketch
+ * has no closed outline.
+ */
+export function pad(sketch: SketchFeature, f: Pick<PadFeature, 'h' | 'h2'>): FacetedSolid {
+  const offset = sketch.offset ?? 0;
+  const [low, high] = [offset - (f.h2 ?? 0), offset + f.h];
+  const b = new Builder();
+  for (const { outer, holes } of profile(sketch)) {
+    const loops: Loop[] = [outer, ...holes];
+    const flat = loops.flatMap((loop) => loop.points);
+    // The three sketch frames are right-handed, so counter-clockwise stays counter-clockwise.
+    const [bottom, top] = [low, high].map((w) =>
+      flat.map(([x, y]) => b.vertex(...toWorld(sketch.plane, x, y, w))),
+    );
+    const cap = triangulate(
+      outer.points,
+      holes.map((hole) => hole.points),
+    );
+    b.facet(
+      'bottom',
+      cap.map(([i, j, k]) => [bottom[k], bottom[j], bottom[i]]),
+    );
+    b.facet(
+      'top',
+      cap.map(([i, j, k]) => [top[i], top[j], top[k]]),
+    );
+    let first = 0;
+    for (const { points, sources } of loops) {
+      points.forEach((_, e) => {
+        const i = first + e;
+        const j = first + ((e + 1) % points.length);
+        b.quad(`side:${sources[e]}`, bottom[i], bottom[j], top[j], top[i]);
+      });
+      first += points.length;
+    }
   }
   return b.done();
 }
