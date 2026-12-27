@@ -1,5 +1,7 @@
 import { effect } from '@preact/signals';
 import { render } from 'preact';
+import { version } from '../package.json';
+import { setUpFeedback } from './app/feedback.ts';
 import { acceptDrops } from './app/files.ts';
 import { geometry } from './app/geometry.ts';
 import { doc, opened } from './app/store.ts';
@@ -34,6 +36,7 @@ effect(() => {
 render(<App view={view} />, document.getElementById('app')!);
 handleKeys(view);
 acceptDrops(document.body);
+setUpFeedback(version, view?.drawnWith, view && (() => view.render()));
 
 // Read-only numbers for the browser tests, which run against the real build. Only with ?test in the address.
 if (new URLSearchParams(location.search).has('test')) {

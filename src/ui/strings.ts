@@ -20,6 +20,7 @@ export const S = {
   perspective: 'Perspective',
   help: 'Help',
   about: 'About',
+  feedback: 'Feedback',
   close: 'Close',
   documentName: 'Document name',
   features: 'Features',

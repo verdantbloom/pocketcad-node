@@ -19,7 +19,7 @@ export async function openFile(file: File): Promise<void> {
     if (mayDiscard()) openDocument(next);
   } catch (e) {
     const lines = e instanceof PcadError ? e.diagnostics.map((d) => d.message) : [(e as Error).message];
-    notice.value = { title: `"${file.name}" was not opened`, lines };
+    notice.value = { file: file.name, title: 'was not opened', lines };
   }
 }
 

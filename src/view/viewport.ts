@@ -9,6 +9,7 @@ import {
   OrthographicCamera,
   PerspectiveCamera,
   Raycaster,
+  REVISION,
   Scene,
   Vector2,
   Vector3,
@@ -33,6 +34,7 @@ const DEGREES_PER_PIXEL = 0.4;
 export class Viewport implements ControlTarget {
   readonly element = document.createElement('div');
   readonly camera = new OrbitCamera();
+  readonly drawnWith = `Three.js ${REVISION}, WebGL2`;
   /** Number of pictures drawn so far. It stands still while nothing changes. */
   frames = 0;
 
@@ -230,7 +232,8 @@ export class Viewport implements ControlTarget {
     return camera;
   }
 
-  private render(): void {
+  /** Draws at once. Everything else asks for a picture with `invalidate`. */
+  render(): void {
     const camera = this.placeCamera();
     this.triad.update(this.camera.axes());
     this.renderer.render(this.scene, camera);

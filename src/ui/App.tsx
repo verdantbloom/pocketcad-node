@@ -1,6 +1,7 @@
 import { signal } from '@preact/signals';
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef } from 'preact/hooks';
+import { feedbackIsOpen, openFeedback } from '../app/feedback.ts';
 import { chooseFile, exportStl, save, startNew } from '../app/files.ts';
 import { geometry } from '../app/geometry.ts';
 import { changed, doc, notice, renameDocument } from '../app/store.ts';
@@ -37,6 +38,7 @@ const VIEW_KEYS: Record<string, ViewName> = {
 
 export function handleKeys(view: ViewCommands | undefined): void {
   window.addEventListener('keydown', (e) => {
+    if (feedbackIsOpen()) return;
     if ((e.ctrlKey || e.metaKey) && !e.altKey) {
       const action = { s: save, o: chooseFile }[e.key.toLowerCase()];
       if (!action) return;
@@ -73,6 +75,7 @@ function Toolbar(props: { view?: ViewCommands }) {
       </button>
       <input
         class="name"
+        data-html2canvas-ignore
         aria-label={S.documentName}
         value={doc.value.name ?? ''}
         onChange={(e) => renameDocument(e.currentTarget.value)}
@@ -120,6 +123,9 @@ function Toolbar(props: { view?: ViewCommands }) {
         }}
       >
         {S.help}
+      </button>
+      <button type="button" onClick={openFeedback}>
+        {S.feedback}
       </button>
       <button
         type="button"
@@ -192,7 +198,10 @@ function Messages() {
           >
             ×
           </button>
-          <strong>{n.title}</strong>
+          <strong>
+            {n.file && <span data-html2canvas-ignore>"{n.file}" </span>}
+            {n.title}
+          </strong>
           <ul>
             {n.lines.map((line) => (
               <li key={line}>{line}</li>

@@ -212,9 +212,9 @@ test('About links to the licences', async ({ page }) => {
   const list = await page.request.get(address);
   expect(list.ok()).toBe(true);
   const files = [...(await list.text()).matchAll(/href="([^"]+\.txt)"/g)].map((m) => m[1]);
-  expect(files).toHaveLength(6);
+  expect(files).toHaveLength(8);
   for (const file of files) {
     const text = await (await page.request.get(new URL(file, address).href)).text();
-    expect(text).toMatch(/MIT License|Apache License/);
+    expect(text).toMatch(/MIT License|Permission is hereby granted, free of charge|Apache License/);
   }
 });

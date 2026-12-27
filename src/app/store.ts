@@ -18,7 +18,7 @@ export const changed = signal(false);
 /** Goes up each time a whole new document is shown, which is when the view should fit it. */
 export const opened = signal(0);
 /** Message about something that went wrong outside the model, such as a file that cannot be read. */
-export const notice = signal<{ title: string; lines: string[] } | undefined>(undefined);
+export const notice = signal<{ file?: string; title: string; lines: string[] } | undefined>(undefined);
 
 export function openDocument(next: PcadDocument): void {
   doc.value = next;
