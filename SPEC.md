@@ -937,3 +937,19 @@ Dev: vite 8.4.6, typescript 7.1.2, vitest 5.1.2, @playwright/test 1.66.1, fast-c
 **Explicitly not in M0:** OpenCascade, parameters, undo, sketches, picking of faces, storage, offline.
 
 **Done means:** the ten M0 acceptance criteria pass on the owner's machine in Chrome and Firefox.
+
+### M0 as built
+
+Where the built app differs from the text above:
+
+- The shared format settled these after this file was written: a sphere has `ceil(n/2)` bands, a boolean with
+  one input is that input, and an empty solid is an error only at the root (`E_EMPTY_RESULT`).
+- Section 5.2: the kernel port has `polyhedron`, `transform`, `boolean`, `mesh` and `free`. Prisms are built in
+  `core/geom` like every other primitive, and volume and bounds are computed from the mesh, not by the kernel.
+- Section 5.2: face names are carried through booleans, but do not include the feature id yet. That comes with
+  references in M3.
+- Section 8.2: dragging with the left button also turns the view, because M0 has nothing to select there.
+- Section 10: there is no `bench.html`. `npm run conformance` prints the time of each fixture.
+- Section 11.2: the browser tests run against the production build, so the read-only `window.__pocketcad` hook
+  exists there too, but only when the address contains `?test`.
+- Edges between facets of one curved face are not drawn when they meet at less than 4 degrees.

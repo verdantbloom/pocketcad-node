@@ -2,7 +2,50 @@
 
 Parametric CAD (FreeCAD-style): TypeScript in the browser. Part of [pocketcad](https://github.com/verdantbloom/pocketcad).
 
-Status: specification only; no app yet.
+Status: milestone M0. The app opens, edits and saves version 1 `.pcad` documents, with all eight feature types,
+and exports binary STL. Not there yet: undo, parameters, sketches, fillets, STEP (see [SPEC.md](SPEC.md)).
+
+## Run
+
+Needs Node 26 or newer.
+
+    npm ci
+    npm run dev        # development server
+    npm run build      # static files in dist/
+    npm run preview    # serves dist/
+
+`dist/` works from any folder on any static file server and needs no special headers. Opening
+`dist/index.html` directly from disk does not work, because browsers block modules and workers there.
+
+## Test
+
+The tests use the shared fixtures of the main pocketcad repo. By default they are read from
+`../fixtures/cad`, which is right when this repo is checked out as its submodule. Otherwise:
+
+    export POCKETCAD_FIXTURES=/path/to/pocketcad/fixtures/cad
+
+Then:
+
+    npm run typecheck    # src/core on its own without browser types, then everything
+    npm run lint
+    npm test             # unit, property and conformance tests, in Node
+    npm run conformance  # one line per shared fixture
+
+Browser tests run against the build, in the installed Google Chrome and in Playwright's Firefox:
+
+    npx playwright install firefox
+    npm run build
+    npm run e2e
+
+## Layout
+
+- `src/core`: document, validation, primitives, mesh checks. Plain TypeScript without browser or kernel.
+- `src/worker`: evaluation, the manifold-3d adapter, STL. Runs in a Web Worker, and in Node for the tests.
+- `src/view`: Three.js viewport and camera controls.
+- `src/app`, `src/ui`: state, files, and the Preact interface.
+- `cli/conformance.ts`: the fixture runner.
+
+## Documents
 
 - [SPEC.md](SPEC.md): what gets built, milestone by milestone
 - [RESEARCH.md](RESEARCH.md): sources, and what was not verified
@@ -12,4 +55,4 @@ Status: specification only; no app yet.
 
 ## Licence
 
-0BSD. Third-party dependencies keep their own licences.
+0BSD. Third-party dependencies keep their own licences: see [THIRD-PARTY.md](THIRD-PARTY.md).
