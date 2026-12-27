@@ -1,17 +1,28 @@
-import { doc, editFeature, selectedId, setRoot } from '../app/store.ts';
-import { findFeature } from '../core/doc/edit.ts';
-import type { BooleanFeature, Feature, Vec2, Vec3 } from '../core/doc/types.ts';
+import { editSketch } from '../app/sketch.ts';
+import { deleteFeature, doc, editFeature, selectedId, setRoot } from '../app/store.ts';
+import { findFeature, padOf, withoutFeature } from '../core/doc/edit.ts';
+import {
+  type BooleanFeature,
+  type Feature,
+  isSolid,
+  type PadFeature,
+  type Vec2,
+  type Vec3,
+} from '../core/doc/types.ts';
+import { typeName } from './FeatureList.tsx';
 import { Group, NumberField, parseNumber, SelectField, TextField } from './fields.tsx';
+import { PadForm } from './PadForm.tsx';
 import { S } from './strings.ts';
 
 function edit(f: Feature, fields: Record<string, unknown>): string[] {
   return editFeature(f.id, fields).map((d) => d.message);
 }
 
-/** Ids of the features before `f`: the only ones it may be built from. */
-function earlier(f: Feature): string[] {
+/** Ids of the solids, or of the sketches, before `f`: the only ones it may be built from. */
+function earlier(f: Feature, solids = true): string[] {
   const { features } = doc.value;
-  return features.slice(0, features.indexOf(f)).map((e) => e.id);
+  const before = features.slice(0, features.indexOf(f));
+  return before.filter((e) => isSolid(e) === solids).map((e) => e.id);
 }
 
 const asOption = (id: string) => ({ value: id, label: id });
@@ -76,6 +87,7 @@ function Inputs(props: { f: BooleanFeature }) {
         <div class="row" key={id}>
           <SelectField
             label={label(i)}
+            names
             value={id}
             options={[id, ...free].map(asOption)}
             onSelect={(next) => edit(f, { inputs: f.inputs.with(i, next) })}
@@ -97,11 +109,42 @@ function Inputs(props: { f: BooleanFeature }) {
           key={f.inputs.length}
           label={S.addInput}
           hideLabel
+          names
           value=""
           options={[{ value: '', label: S.addInput }, ...free.map(asOption)]}
           onSelect={(id) => edit(f, { inputs: [...f.inputs, id] })}
         />
       )}
+    </>
+  );
+}
+
+function PadFields(props: { f: PadFeature; cut?: boolean }) {
+  const { f, cut } = props;
+  const up = <Num key="h" f={f} field="h" label={cut ? S.pocketUp : S.padUp} unit={S.mm} />;
+  const value = f.h2 ?? 0;
+  const down = (
+    <NumberField
+      key="h2"
+      label={cut ? S.pocketDown : S.padDown}
+      unit={S.mm}
+      value={value}
+      commit={(h2) => edit(f, { h2 })}
+    />
+  );
+  return (
+    <>
+      <SelectField
+        label={S.sketchInput}
+        names
+        value={f.sketch}
+        options={earlier(f, false).map(asOption)}
+        onSelect={(sketch) => edit(f, { sketch })}
+      />
+      {cut ? [down, up] : [up, down]}
+      <button type="button" class="wide" onClick={() => editSketch(f.sketch)}>
+        {S.editSketch}
+      </button>
     </>
   );
 }
@@ -140,6 +183,7 @@ function Fields(props: { f: Feature }) {
         <>
           <SelectField
             label={S.input}
+            names
             value={f.input}
             options={earlier(f).map(asOption)}
             onSelect={(input) => edit(f, { input })}
@@ -148,31 +192,75 @@ function Fields(props: { f: Feature }) {
           <Vector f={f} field="rotate" label={S.rotate} unit={S.degrees} value={f.rotate} />
         </>
       );
-    case 'sketch':
     case 'pad':
-      return null;
-    default:
-      return <Inputs f={f} />;
+      return <PadFields f={f} />;
+    case 'sketch':
+      return (
+        <>
+          <SelectField
+            label={S.plane}
+            value={f.plane}
+            options={Object.entries(S.planes).map(([value, label]) => ({ value, label }))}
+            onSelect={(plane) => edit(f, { plane })}
+          />
+          <NumberField
+            label={S.offset}
+            unit={S.mm}
+            value={f.offset ?? 0}
+            commit={(offset) => edit(f, { offset })}
+          />
+          <PadForm sketch={f} />
+        </>
+      );
+    default: {
+      const pad = padOf(doc.value, f);
+      if (!pad) return <Inputs f={f} />;
+      return (
+        <>
+          <PadFields f={pad} cut={f.type === 'subtract'} />
+          <SelectField
+            label={S.inputBase}
+            names
+            value={f.inputs[0]}
+            options={earlier(pad).map(asOption)}
+            onSelect={(base) => edit(f, { inputs: [base, pad.id] })}
+          />
+        </>
+      );
+    }
   }
 }
 
 export function PropertyPanel() {
   const f = findFeature(doc.value, selectedId.value);
   if (!f) return null;
+  const deletable = withoutFeature(doc.value, f.id) !== undefined;
   return (
     // The key gives each feature fresh fields, so half-typed text never moves to another one.
     <div key={f.id} class="properties" data-testid="properties">
       <h3>
-        {f.id} <small>{S.types[f.type]}</small>
+        <span data-html2canvas-ignore>{f.id} </span>
+        <small>{typeName(f)}</small>
       </h3>
       <Fields f={f} />
       {doc.value.root === f.id ? (
         <p class="hint">{S.isRoot}</p>
       ) : (
-        <button type="button" onClick={() => setRoot(f.id)}>
-          {S.setRoot}
-        </button>
+        isSolid(f) && (
+          <button type="button" onClick={() => setRoot(f.id)}>
+            {S.setRoot}
+          </button>
+        )
       )}
+      <button
+        type="button"
+        class="wide apart"
+        disabled={!deletable}
+        title={deletable ? undefined : S.deleteStepBlocked}
+        onClick={() => deleteFeature(f.id)}
+      >
+        {S.deleteStep}
+      </button>
     </div>
   );
 }

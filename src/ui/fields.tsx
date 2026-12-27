@@ -1,5 +1,6 @@
 import type { ComponentChildren } from 'preact';
 import { useId, useLayoutEffect, useState } from 'preact/hooks';
+import { Quoted } from './Quoted.tsx';
 import { S } from './strings.ts';
 
 /** Applies a new value and returns what is wrong with it, or nothing when it was accepted. */
@@ -44,6 +45,7 @@ export function TextField(props: TextFieldProps) {
     value: text,
     spellcheck: false,
     autocomplete: 'off',
+    'data-dirty': text !== value,
     'aria-invalid': errors.length > 0,
     'aria-describedby': errors.length > 0 ? `${id}-error` : undefined,
     onInput: (e: Event) => setText((e.currentTarget as HTMLInputElement).value),
@@ -78,7 +80,7 @@ export function TextField(props: TextFieldProps) {
       </span>
       {errors.length > 0 && (
         <p id={`${id}-error`} class="error" role="alert">
-          {errors.join(' ')}
+          <Quoted text={errors.join(' ')} />
         </p>
       )}
     </div>
@@ -123,6 +125,8 @@ export function SelectField(props: {
   hideLabel?: boolean;
   value: string;
   options: { value: string; label: string }[];
+  /** The options are names out of the document, which stay out of the picture of a feedback report. */
+  names?: boolean;
   onSelect: (value: string) => void;
 }) {
   const id = useId();
@@ -132,7 +136,12 @@ export function SelectField(props: {
         {props.label}
       </label>
       <span class="control">
-        <select id={id} value={props.value} onChange={(e) => props.onSelect(e.currentTarget.value)}>
+        <select
+          id={id}
+          data-html2canvas-ignore={props.names}
+          value={props.value}
+          onChange={(e) => props.onSelect(e.currentTarget.value)}
+        >
           {props.options.map((o) => (
             <option key={o.value} value={o.value}>
               {o.label}

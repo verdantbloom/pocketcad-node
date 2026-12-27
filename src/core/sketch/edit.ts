@@ -239,6 +239,7 @@ function orders<T>(list: T[]): T[][] {
 /**
  * The selected entities in an order the constraint takes, as close to the order of selection as it can be, or
  * undefined when they do not fit. For a tangent at a joint the common end point is added.
+ * One line stands for its two ends where a distance is asked for.
  */
 export function refsFor(
   sketch: SketchFeature,
@@ -247,6 +248,8 @@ export function refsFor(
 ): string[] | undefined {
   if (selected.length === 0 || selected.length > 3) return undefined;
   const by = new Map(sketch.entities.map((e) => [e.id, e]));
+  const only = selected.length === 1 ? by.get(selected[0]) : undefined;
+  if (only?.type === 'line' && type.startsWith('distance')) return [only.a, only.b];
   const letters = (ids: string[]) => ids.map((id) => letterOf(by.get(id)!.type)).join('');
   const refs = orders(selected).find((ids) => formOf(type).refs.includes(letters(ids)));
   if (!refs || type !== 'tangent') return refs;

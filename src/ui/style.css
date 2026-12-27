@@ -116,6 +116,228 @@ main {
   display: block;
 }
 
+.sketching canvas {
+  opacity: 0.35;
+}
+
+.sketching {
+  cursor: default;
+}
+
+.drawing {
+  --line-free: light-dark(#1f5fa8, #8fc0f5);
+  --line-settled: light-dark(#1c2229, #f2f5f8);
+  --line-chosen: light-dark(#c25a00, #ffb35c);
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.drawing svg {
+  display: block;
+}
+
+.drawing path,
+.drawing line {
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.grid path {
+  stroke: var(--soft);
+  stroke-width: 1;
+  opacity: 0.14;
+}
+
+.grid .major {
+  opacity: 0.32;
+}
+
+.grid .x {
+  stroke: #d64545;
+  opacity: 0.8;
+}
+
+.grid .y {
+  stroke: #3c9a4b;
+  opacity: 0.8;
+}
+
+.dimensions line {
+  stroke: var(--soft);
+  stroke-width: 1;
+}
+
+.curves path {
+  stroke: var(--line-free);
+}
+
+.points circle {
+  fill: var(--panel);
+  stroke: var(--line-free);
+  stroke-width: 2;
+}
+
+.curves .settled,
+.points .settled {
+  stroke: var(--line-settled);
+}
+
+.curves .construction {
+  stroke-dasharray: 7 5;
+  stroke-width: 1.5;
+}
+
+.curves .hover,
+.curves .linked {
+  stroke-width: 4;
+}
+
+.points .hover,
+.points .linked {
+  stroke-width: 4;
+}
+
+.curves .linked,
+.points .linked,
+.curves .chosen,
+.points .chosen {
+  stroke: var(--line-chosen);
+}
+
+.curves .chosen {
+  stroke-width: 3.5;
+}
+
+.points .chosen {
+  fill: var(--line-chosen);
+}
+
+.curves .wrong,
+.points .wrong {
+  stroke: var(--error);
+}
+
+.preview path {
+  stroke: var(--line-chosen);
+  stroke-dasharray: 4 3;
+}
+
+.preview circle {
+  fill: var(--line-chosen);
+}
+
+.dimension {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+}
+
+.drawing:not([data-tool="select"]) .dimension button {
+  pointer-events: none;
+}
+
+.dimension button {
+  min-height: 0;
+  min-width: 0;
+  padding: 1px 6px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.dimension .chosen {
+  border-color: var(--line-chosen);
+}
+
+.dimension-input {
+  display: grid;
+  gap: 4px;
+  width: 8rem;
+  position: relative;
+  z-index: 2;
+}
+
+.dimension-input .error {
+  position: absolute;
+  top: 100%;
+  width: 16rem;
+  margin-top: 4px;
+  padding: 6px 8px;
+  background: var(--panel);
+  border: 1px solid var(--error);
+  border-radius: 5px;
+}
+
+.sketch-top {
+  display: grid;
+  gap: 6px;
+  justify-items: center;
+}
+
+.bar {
+  display: flex;
+  max-width: 100%;
+  gap: 4px;
+  padding: 4px;
+  overflow-x: auto;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  pointer-events: auto;
+}
+
+.bar > * {
+  flex-shrink: 0;
+}
+
+.bar .gap {
+  width: 8px;
+}
+
+.bar .hint {
+  align-self: center;
+  padding: 0 6px;
+}
+
+.choices,
+.hint-bar {
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.choices {
+  flex-wrap: wrap;
+  justify-content: center;
+  width: max-content;
+  max-width: min(100% - 16px, 44rem);
+}
+
+.freedom,
+.hint-bar {
+  margin: 0;
+  padding: 3px 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.hint-bar {
+  width: max-content;
+  max-width: calc(100% - 16px);
+  pointer-events: none;
+}
+
+.primary {
+  color: var(--panel);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
 .triad {
   position: absolute;
   left: 8px;
@@ -130,6 +352,64 @@ main {
 
 .no-view {
   padding: 2rem;
+}
+
+.planes {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.apart {
+  margin-top: 16px;
+}
+
+.constraints {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.constraints .row {
+  align-items: stretch;
+}
+
+.constraints .row .small {
+  margin: 0;
+}
+
+.constraint {
+  flex: 1;
+  text-align: left;
+}
+
+.details {
+  padding: 8px 4px 4px;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.check input {
+  min-width: 0;
+  min-height: 0;
+  width: 18px;
+  height: 18px;
+}
+
+.sketch-panel ul:not(.constraints) {
+  margin: 4px 0 10px;
+  padding-left: 18px;
+}
+
+.sketch-panel p {
+  margin: 0 0 8px;
 }
 
 h2 {
@@ -334,9 +614,16 @@ fieldset .error {
   padding-block: 5px;
 }
 
-.messages {
+.over {
   position: absolute;
-  inset: 10px 10px auto;
+  inset: 0 0 auto;
+  display: grid;
+  gap: 8px;
+  padding: 8px;
+  pointer-events: none;
+}
+
+.messages {
   display: grid;
   gap: 8px;
   justify-items: center;

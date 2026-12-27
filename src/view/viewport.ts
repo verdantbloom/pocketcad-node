@@ -18,11 +18,11 @@ import {
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
-import type { Vec3 } from '../core/doc/types.ts';
+import type { PlaneName, Vec2, Vec3 } from '../core/doc/types.ts';
 import type { Box3 } from '../core/geom/mesh.ts';
 import type { DisplayMesh } from '../worker/display.ts';
 import { FOV, OrbitCamera, type StandardView } from './camera.ts';
-import { attachControls, type ControlTarget } from './controls.ts';
+import { attachControls, type ControlTarget, type Guest } from './controls.ts';
 import { type Grid, makeGrid, Triad } from './gizmo.ts';
 
 const DEFAULT_BOX: Box3 = [
@@ -30,6 +30,25 @@ const DEFAULT_BOX: Box3 = [
   [50, 50, 50],
 ];
 const DEGREES_PER_PIXEL = 0.4;
+/** The view that looks at each sketch plane from its front, with sketch x to the right and y up. */
+const FACING: Record<PlaneName, StandardView> = { XY: 'top', XZ: 'front', YZ: 'right' };
+/** Which world axes are sketch x and y. */
+const AXES_OF: Record<PlaneName, [number, number]> = { XY: [0, 1], XZ: [0, 2], YZ: [1, 2] };
+
+/** Where a sketch plane is on the screen. `centre` is the sketch point in the middle of the view. */
+export interface Picture {
+  width: number;
+  height: number;
+  /** Pixels per millimetre. */
+  scale: number;
+  centre: Vec2;
+}
+
+/** A sketch to look at squarely. `box` is asked for each time the view is fitted. */
+export interface Facing {
+  plane: PlaneName;
+  box(): Box3;
+}
 
 export class Viewport implements ControlTarget {
   readonly element = document.createElement('div');
@@ -37,6 +56,9 @@ export class Viewport implements ControlTarget {
   readonly drawnWith = `Three.js ${REVISION}, WebGL2`;
   /** Number of pictures drawn so far. It stands still while nothing changes. */
   frames = 0;
+  guest?: Guest;
+  /** Called after each picture. */
+  onPicture?: () => void;
 
   private readonly renderer: WebGLRenderer;
   private readonly scene = new Scene();
@@ -59,6 +81,9 @@ export class Viewport implements ControlTarget {
   private scheduled = false;
   /** True from a fit until the user moves the camera. Meanwhile a change of size fits again. */
   private fitted = true;
+  private facing?: Facing;
+  /** The camera as it was before the sketch. */
+  private before?: Pick<OrbitCamera, 'target' | 'yaw' | 'pitch' | 'height'> & { fitted: boolean };
   private width = 1;
   private height = 1;
 
@@ -107,6 +132,7 @@ export class Viewport implements ControlTarget {
       this.grid.lines.removeFromParent();
       this.grid.lines.geometry.dispose();
       this.grid = makeGrid(box);
+      this.grid.lines.visible = !this.facing;
       this.scene.add(this.grid.lines);
     }
     this.invalidate();
@@ -114,11 +140,46 @@ export class Viewport implements ControlTarget {
 
   fit(): void {
     this.fitted = true;
-    this.camera.fit(this.box, this.width / this.height);
+    this.camera.fit(this.facing?.box() ?? this.box, this.width / this.height);
     this.invalidate();
   }
 
+  /** Looks squarely at a sketch and stops turning, or goes back to how it was before. */
+  face(facing: Facing | undefined): void {
+    if (facing && !this.facing) {
+      const { target, yaw, pitch, height } = this.camera;
+      this.before = { target, yaw, pitch, height, fitted: this.fitted };
+    }
+    this.facing = facing;
+    this.grid.lines.visible = !facing;
+    this.element.classList.toggle('sketching', !!facing);
+    if (facing) {
+      this.camera.setView(FACING[facing.plane]);
+      this.fit();
+    } else if (this.before) {
+      const { fitted, ...camera } = this.before;
+      Object.assign(this.camera, camera);
+      this.before = undefined;
+      this.fitted = fitted;
+      if (fitted) this.fit();
+    }
+    this.invalidate();
+  }
+
+  picture(): Picture | undefined {
+    if (!this.facing) return undefined;
+    const [i, j] = AXES_OF[this.facing.plane];
+    const { target, height } = this.camera;
+    return {
+      width: this.width,
+      height: this.height,
+      scale: this.height / height,
+      centre: [target[i], target[j]],
+    };
+  }
+
   setView(view: StandardView): void {
+    if (this.facing) return;
     this.camera.setView(view);
     this.fit();
   }
@@ -141,6 +202,7 @@ export class Viewport implements ControlTarget {
   }
 
   orbit(dx: number, dy: number, pivot: Vec3): void {
+    if (this.facing) return;
     this.fitted = false;
     this.camera.orbit(-dx * DEGREES_PER_PIXEL, dy * DEGREES_PER_PIXEL, pivot);
     this.invalidate();
@@ -183,7 +245,7 @@ export class Viewport implements ControlTarget {
     this.height = clientHeight;
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
     this.renderer.setSize(clientWidth, clientHeight);
-    if (this.fitted) this.camera.fit(this.box, clientWidth / clientHeight);
+    if (this.fitted) this.fit();
     this.invalidate();
   }
 
@@ -203,9 +265,10 @@ export class Viewport implements ControlTarget {
         target.distanceTo(new Vector3(...this.centre())) + size / 2,
       );
 
-    const camera = this.camera.perspective ? this.perspective : this.orthographic;
+    const inPerspective = this.camera.perspective && !this.facing;
+    const camera = inPerspective ? this.perspective : this.orthographic;
     let distance = reach;
-    if (this.camera.perspective) {
+    if (inPerspective) {
       distance = this.camera.distance;
       this.perspective.aspect = aspect;
       this.perspective.near = Math.max(distance - reach, distance / 200);
@@ -238,5 +301,6 @@ export class Viewport implements ControlTarget {
     this.triad.update(this.camera.axes());
     this.renderer.render(this.scene, camera);
     this.frames++;
+    this.onPicture?.();
   }
 }

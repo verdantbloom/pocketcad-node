@@ -1,4 +1,4 @@
-import { computed, signal } from '@preact/signals';
+import { computed, effect, signal } from '@preact/signals';
 import type { PlaneName, SketchConstraint, SketchFeature, Vec2 } from '../core/doc/types.ts';
 import {
   Drawing,
@@ -31,14 +31,14 @@ export type Refusal =
 
 const editingId = signal<string | undefined>(undefined);
 
-/** The sketch that is open for drawing. Selecting another step closes it. */
+/** The sketch that is open for drawing. */
 export const activeSketch = computed((): SketchFeature | undefined => {
   if (editingId.value !== selectedId.value) return undefined;
   const f = doc.value.features.find((f) => f.id === editingId.value);
   return f?.type === 'sketch' ? f : undefined;
 });
 /** While something is dragged: the sketch as it is at this moment. It is stored when the drag ends. */
-const dragged = signal<SketchFeature | undefined>(undefined);
+export const dragged = signal<SketchFeature | undefined>(undefined);
 export const shownSketch = computed(() => activeSketch.value && (dragged.value ?? activeSketch.value));
 export const readOnly = computed(() => !!activeSketch.value && hasUnknown(activeSketch.value));
 /** Degrees of freedom and so on; undefined while a constraint of an unknown type is in the way. */
@@ -374,3 +374,10 @@ export function setEntity(id: string, field: string, value: number): Refusal | u
   const e = activeSketch.value?.entities.find((e) => e.id === id) as unknown as Record<string, number>;
   return Math.abs(e[field] - value) > 1e-6 ? { why: 'held' } : undefined;
 }
+
+// Selecting another step, opening another file or undoing the new sketch leaves it for good.
+effect(() => {
+  if (editingId.value === undefined || activeSketch.value) return;
+  reset();
+  editingId.value = undefined;
+});

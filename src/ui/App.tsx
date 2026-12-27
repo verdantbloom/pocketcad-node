@@ -1,25 +1,31 @@
-import { signal } from '@preact/signals';
+import { effect, signal, untracked } from '@preact/signals';
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef } from 'preact/hooks';
 import { feedbackIsOpen, openFeedback } from '../app/feedback.ts';
 import { chooseFile, exportStl, save, startNew } from '../app/files.ts';
 import { geometry } from '../app/geometry.ts';
-import { changed, doc, notice, renameDocument } from '../app/store.ts';
+import {
+  activeSketch,
+  chooseTool,
+  deleteSelection,
+  dragged,
+  finishSketch,
+  stepBack,
+  switchConstruction,
+  type Tool,
+} from '../app/sketch.ts';
+import { canRedo, canUndo, changed, doc, notice, redo, renameDocument, undo } from '../app/store.ts';
+import { boundsOf } from '../core/sketch/pick.ts';
 import { FeatureList } from './FeatureList.tsx';
 import { short } from './format.ts';
 import { PropertyPanel } from './PropertyPanel.tsx';
+import { Quoted } from './Quoted.tsx';
+import { ChoiceBar, RefusalMessage, ToolBar } from './sketch/Bars.tsx';
+import { Drawing } from './sketch/Drawing.tsx';
+import { SketchPanel } from './sketch/Panel.tsx';
+import { sketchPointer } from './sketch/pointer.ts';
 import { S } from './strings.ts';
-
-type ViewName = keyof typeof S.views;
-
-/** What the interface can ask of the 3D view. */
-export interface ViewCommands {
-  element: HTMLElement;
-  gridStep: number;
-  fit(): void;
-  setView(view: ViewName): void;
-  setPerspective(on: boolean): void;
-}
+import { picture, type ViewCommands, type ViewName } from './view.ts';
 
 const dialog = signal<'none' | 'help' | 'about'>('none');
 const perspective = signal(false);
@@ -36,11 +42,74 @@ const VIEW_KEYS: Record<string, ViewName> = {
   '6': 'bottom',
 };
 
+const TOOL_KEYS: Record<string, Tool> = {
+  v: 'select',
+  l: 'line',
+  r: 'rectangle',
+  c: 'circle',
+  a: 'arc',
+  p: 'point',
+};
+
+/** Keys that mean something only while a sketch is open. Returns whether this was one. */
+function sketchKey(key: string): boolean {
+  if (key === 'Escape') stepBack();
+  else if (key === 'Delete' || key === 'Backspace') deleteSelection();
+  else if (key.toLowerCase() === 'x') switchConstruction();
+  else if (TOOL_KEYS[key.toLowerCase()]) chooseTool(TOOL_KEYS[key.toLowerCase()]);
+  else return false;
+  return true;
+}
+
+/** True while a field holds text that has not been applied. Then undo belongs to the field. */
+function isTyping(): boolean {
+  const field = document.activeElement;
+  if (field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement) {
+    if (field.classList.contains('name')) return field.value !== (doc.value.name ?? '');
+    return field.dataset.dirty === 'true' || field.closest('.dimension-input') !== null;
+  }
+  return false;
+}
+
+/** Looks at the open sketch, and goes back when it is finished. */
+export function followSketch(view: ViewCommands): void {
+  const pointer = sketchPointer();
+  let shownId: string | undefined;
+  let shownPlane: string | undefined;
+  const show = () => {
+    picture.value = view.picture();
+  };
+  effect(() => {
+    const s = activeSketch.value;
+    const plane = s?.plane;
+    const id = s?.id;
+    untracked(() => {
+      if (id === shownId && plane === shownPlane) return;
+      [shownId, shownPlane] = [id, plane];
+      view.guest = plane && pointer;
+      view.onPicture = plane && show;
+      view.face(plane && { plane, box: () => boundsOf(activeSketch.value!, 100) });
+      show();
+      // On a phone the panels cover the drawing. After it, the next thing is to pad it.
+      sheet.value = plane ? 'none' : 'properties';
+    });
+  });
+}
+
 export function handleKeys(view: ViewCommands | undefined): void {
   window.addEventListener('keydown', (e) => {
     if (feedbackIsOpen()) return;
     if ((e.ctrlKey || e.metaKey) && !e.altKey) {
-      const action = { s: save, o: chooseFile }[e.key.toLowerCase()];
+      const key = e.key.toLowerCase();
+      if (key === 'z' || key === 'y') {
+        if (isTyping() || document.querySelector('dialog[open]')) return;
+        e.preventDefault();
+        if (dragged.value) return;
+        if (key === 'y' || e.shiftKey) redo();
+        else undo();
+        return;
+      }
+      const action = { s: save, o: chooseFile }[key];
       if (!action) return;
       e.preventDefault();
       // Leaving the field applies what was typed, so that a save includes it.
@@ -49,6 +118,7 @@ export function handleKeys(view: ViewCommands | undefined): void {
       return;
     }
     if (e.altKey || (e.target as Element).closest?.('input, textarea, select, dialog')) return;
+    if (activeSketch.value && sketchKey(e.key)) return;
     if (e.key === '?') dialog.value = 'help';
     else if (e.key === 'f' || e.key === 'F') view?.fit();
     else if (VIEW_KEYS[e.key]) view?.setView(VIEW_KEYS[e.key]);
@@ -69,6 +139,12 @@ function Toolbar(props: { view?: ViewCommands }) {
       </button>
       <button type="button" onClick={save}>
         {S.fileSave}
+      </button>
+      <button type="button" disabled={!canUndo.value} onClick={undo}>
+        {S.undo}
+      </button>
+      <button type="button" disabled={!canRedo.value} onClick={redo}>
+        {S.redo}
       </button>
       <button type="button" disabled={!canExport} onClick={() => void exportStl()}>
         {S.exportStl}
@@ -186,6 +262,7 @@ function Messages() {
   const n = notice.value;
   return (
     <div class="messages">
+      <RefusalMessage />
       {n && (
         <div class="message" role="alert" data-testid="notice">
           <button
@@ -204,7 +281,9 @@ function Messages() {
           </strong>
           <ul>
             {n.lines.map((line) => (
-              <li key={line}>{line}</li>
+              <li key={line}>
+                <Quoted text={line} />
+              </li>
             ))}
           </ul>
         </div>
@@ -212,7 +291,9 @@ function Messages() {
       {problems.length > 0 && (
         <div class="message" role="alert" data-testid="problems">
           {problems.map((d) => (
-            <p key={d.message}>{d.message}</p>
+            <p key={d.message}>
+              <Quoted text={d.message} />
+            </p>
           ))}
         </div>
       )}
@@ -307,11 +388,16 @@ export function App(props: { view?: ViewCommands }) {
       </section>
       <main>
         <ViewHost view={props.view} />
-        <Messages />
+        <Drawing />
+        <div class="over">
+          <ToolBar finish={finishSketch} />
+          <Messages />
+        </div>
+        <ChoiceBar />
       </main>
       <section class="panel right" aria-label={S.properties}>
         <h2>{S.properties}</h2>
-        <PropertyPanel />
+        {activeSketch.value ? <SketchPanel /> : <PropertyPanel />}
       </section>
       <nav class="tabs">
         <SheetTab name="features" />

@@ -1,6 +1,10 @@
+import { signal } from '@preact/signals';
 import { geometry } from '../app/geometry.ts';
+import { editSketch, startSketch } from '../app/sketch.ts';
 import { addFeature, deleteLastFeature, doc, selectedId } from '../app/store.ts';
-import type { SimpleType } from '../core/doc/edit.ts';
+import { padOf, type SimpleType, withoutFeature } from '../core/doc/edit.ts';
+import type { Feature, PlaneName } from '../core/doc/types.ts';
+import { NumberField } from './fields.tsx';
 import { S } from './strings.ts';
 
 const SIMPLE: SimpleType[] = [
@@ -14,6 +18,45 @@ const SIMPLE: SimpleType[] = [
   'intersect',
 ];
 
+/** Offset of the next new sketch. */
+const offset = signal(0);
+
+function NewSketch() {
+  return (
+    <>
+      <h3>{S.newSketch}</h3>
+      <div class="planes">
+        {(Object.keys(S.planes) as PlaneName[]).map((plane) => (
+          <button
+            type="button"
+            key={plane}
+            title={S.planes[plane]}
+            aria-label={`${S.newSketch} ${plane}`}
+            onClick={() => startSketch(plane, offset.value)}
+          >
+            {plane}
+          </button>
+        ))}
+      </div>
+      <NumberField
+        label={S.offset}
+        unit={S.mm}
+        value={offset.value}
+        commit={(v) => {
+          offset.value = v;
+          return [];
+        }}
+      />
+    </>
+  );
+}
+
+/** What a step is called. A pad with the boolean that uses it is one step with a name of its own. */
+export function typeName(f: Feature): string {
+  if (!padOf(doc.value, f)) return S.types[f.type];
+  return f.type === 'subtract' ? S.pocket : S.padJoined;
+}
+
 export function FeatureList() {
   const g = geometry.value;
   const rebuild = g.state === 'ready' ? g.rebuild : undefined;
@@ -22,33 +65,46 @@ export function FeatureList() {
     ...(rebuild?.blocked ?? []),
   ]);
   const { features, root } = doc.value;
+  const steps = features.map((f) => ({ f, pad: padOf(doc.value, f)?.id }));
+  const inside = new Set(steps.map((s) => s.pad));
   return (
     <>
       <ol class="features" data-testid="features">
-        {features.map((f) => (
-          <li key={f.id}>
-            <button
-              type="button"
-              aria-pressed={selectedId.value === f.id}
-              onClick={() => {
-                selectedId.value = f.id;
-              }}
-            >
-              <span class="id">{f.id}</span>
-              {broken.has(f.id) && <span class="mark">⚠</span>}
-              {root === f.id && (
-                <span class="badge" title={S.resultHint}>
-                  {S.result}
+        {steps
+          .filter(({ f }) => !inside.has(f.id))
+          .map(({ f, pad }) => (
+            <li key={f.id}>
+              <button
+                type="button"
+                aria-pressed={selectedId.value === f.id}
+                onClick={() => {
+                  selectedId.value = f.id;
+                }}
+                onDblClick={() => f.type === 'sketch' && editSketch(f.id)}
+              >
+                <span class="id" data-html2canvas-ignore>
+                  {f.id}
                 </span>
-              )}
-              <span class="type">{S.types[f.type]}</span>
-            </button>
-          </li>
-        ))}
+                {(broken.has(f.id) || (pad && broken.has(pad))) && <span class="mark">⚠</span>}
+                {root === f.id && (
+                  <span class="badge" title={S.resultHint}>
+                    {S.result}
+                  </span>
+                )}
+                <span class="type">{typeName(f)}</span>
+              </button>
+            </li>
+          ))}
       </ol>
-      <button type="button" class="wide" disabled={features.length < 2} onClick={deleteLastFeature}>
+      <button
+        type="button"
+        class="wide"
+        disabled={!withoutFeature(doc.value, features[features.length - 1].id)}
+        onClick={deleteLastFeature}
+      >
         {S.deleteLast}
       </button>
+      <NewSketch />
       <h3>{S.addStep}</h3>
       <div class="palette">
         {SIMPLE.map((type) => (

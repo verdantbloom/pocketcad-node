@@ -18,7 +18,7 @@ const ALLOWED: Record<string, { folders: string[]; packages: string[] }> = {
   app: { folders: ['core', 'app'], packages: ['comlink', '@preact/signals'] },
   ui: { folders: ['core', 'app', 'ui'], packages: ['preact', '@preact/signals'] },
 };
-const TYPES_ONLY = new Set(['app -> worker', 'view -> worker']);
+const TYPES_ONLY = new Set(['app -> worker', 'view -> worker', 'ui -> view']);
 
 function areaOf(file: string): string | undefined {
   return Object.keys(ALLOWED)
