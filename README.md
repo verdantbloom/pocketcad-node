@@ -2,6 +2,8 @@
 
 Parametric CAD (FreeCAD-style): TypeScript in the browser. Part of [pocketcad](https://github.com/verdantbloom/pocketcad).
 
+Try it: https://cad.verdantbloom.bar
+
 Status: milestone M0. The app opens, edits and saves version 1 `.pcad` documents, with all eight feature types,
 and exports binary STL. Not there yet: undo, parameters, sketches, fillets, STEP (see [SPEC.md](SPEC.md)).
 
