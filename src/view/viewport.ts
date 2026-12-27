@@ -1,6 +1,7 @@
 import {
   BufferAttribute,
   BufferGeometry,
+  Color,
   DirectionalLight,
   HemisphereLight,
   Matrix4,
@@ -29,6 +30,8 @@ const DEFAULT_BOX: Box3 = [
   [-50, -50, 0],
   [50, 50, 50],
 ];
+const SOLID_COLOUR = new Color(0x7fa8d6);
+const MARKED_COLOUR = new Color(0xf0a24a);
 const DEGREES_PER_PIXEL = 0.4;
 /** The view that looks at each sketch plane from its front, with sketch x to the right and y up. */
 const FACING: Record<PlaneName, StandardView> = { XY: 'top', XZ: 'front', YZ: 'right' };
@@ -59,6 +62,7 @@ export class Viewport implements ControlTarget {
   guest?: Guest;
   /** Called after each picture. */
   onPicture?: () => void;
+  onTap?: (triangle: number | undefined) => void;
 
   private readonly renderer: WebGLRenderer;
   private readonly scene = new Scene();
@@ -67,7 +71,8 @@ export class Viewport implements ControlTarget {
   private readonly perspective = new PerspectiveCamera(FOV);
   private readonly triad = new Triad();
   private readonly solidMaterial = new MeshLambertMaterial({
-    color: 0x7fa8d6,
+    // The colour is in the vertices, so that some faces can stand out.
+    vertexColors: true,
     // Pushes faces back a little so that the lines on their edges do not flicker.
     polygonOffset: true,
     polygonOffsetFactor: 2,
@@ -117,9 +122,12 @@ export class Viewport implements ControlTarget {
       const geometry = new BufferGeometry();
       geometry.setAttribute('position', new BufferAttribute(mesh.positions, 3));
       geometry.setAttribute('normal', new BufferAttribute(mesh.normals, 3));
+      const colours = new Float32Array(mesh.positions.length);
+      geometry.setAttribute('color', new BufferAttribute(colours, 3));
       this.solid = new Mesh(geometry, this.solidMaterial);
       this.solid.position.set(...mesh.centre);
       this.scene.add(this.solid);
+      this.mark(() => false);
       if (mesh.edges.length > 0) {
         this.edges = new LineSegments2(
           new LineSegmentsGeometry().setPositions(mesh.edges),
@@ -135,6 +143,18 @@ export class Viewport implements ControlTarget {
       this.grid.lines.visible = !this.facing;
       this.scene.add(this.grid.lines);
     }
+    this.invalidate();
+  }
+
+  /** Lets the triangles that the function picks stand out, and no others. */
+  mark(isMarked: (triangle: number) => boolean): void {
+    const colours = this.solid?.geometry.getAttribute('color');
+    if (!colours) return;
+    for (let v = 0; v < colours.count; v++) {
+      const { r, g, b } = isMarked(Math.floor(v / 3)) ? MARKED_COLOUR : SOLID_COLOUR;
+      colours.setXYZ(v, r, g, b);
+    }
+    colours.needsUpdate = true;
     this.invalidate();
   }
 
@@ -189,12 +209,26 @@ export class Viewport implements ControlTarget {
     this.invalidate();
   }
 
-  hit(x: number, y: number): Vec3 | undefined {
+  private under(x: number, y: number) {
     if (!this.solid) return undefined;
     const ray = new Raycaster();
     ray.setFromCamera(new Vector2(this.ndcX(x), this.ndcY(y)), this.placeCamera());
     this.solid.updateMatrixWorld();
-    return ray.intersectObject(this.solid)[0]?.point.toArray();
+    return ray.intersectObject(this.solid)[0];
+  }
+
+  hit(x: number, y: number): Vec3 | undefined {
+    return this.under(x, y)?.point.toArray();
+  }
+
+  tap(x: number, y: number): void {
+    this.onTap?.(this.under(x, y)?.faceIndex ?? undefined);
+  }
+
+  /** Where a point of the model is in the element, in CSS pixels. */
+  project(p: Vec3): { x: number; y: number } {
+    const { x, y } = new Vector3(...p).project(this.placeCamera());
+    return { x: ((x + 1) / 2) * this.width, y: ((1 - y) / 2) * this.height };
   }
 
   centre(): Vec3 {

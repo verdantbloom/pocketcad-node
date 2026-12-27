@@ -17,10 +17,12 @@ export interface DisplayMesh {
  * a sphere with many segments would be solid black. Edges between different faces are always drawn.
  */
 const SMOOTH_COS = Math.cos((4 * Math.PI) / 180);
+/** The steps of a round are drawn as one face, up to steps this large. */
+const ROUND_COS = Math.cos((31 * Math.PI) / 180);
 const FLAT_COS = 1 - 1e-10;
 
 export function displayMesh(solid: FacetedSolid, bbox: Box3): DisplayMesh {
-  const { positions: p, triangles, facetOfTriangle, facetNames } = solid;
+  const { positions: p, triangles, facetOfTriangle, facetNames, facetRims } = solid;
   const centre = [0, 1, 2].map((k) => (bbox[0][k] + bbox[1][k]) / 2) as Vec3;
   const positions = new Float32Array(3 * triangles.length);
   const normals = new Float32Array(3 * triangles.length);
@@ -34,6 +36,10 @@ export function displayMesh(solid: FacetedSolid, bbox: Box3): DisplayMesh {
     }
   }
 
+  const leastCos = (f: number, g: number) => {
+    if (facetNames[f] !== facetNames[g]) return FLAT_COS;
+    return facetRims?.[f] !== undefined && facetRims[f] === facetRims[g] ? ROUND_COS : SMOOTH_COS;
+  };
   const edges: number[] = [];
   const waiting = new Map<number, number>();
   const vertexCount = p.length / 3;
@@ -52,7 +58,7 @@ export function displayMesh(solid: FacetedSolid, bbox: Box3): DisplayMesh {
     if (f === g) continue;
     const cos =
       unit[t] * unit[opposite] + unit[t + 1] * unit[opposite + 1] + unit[t + 2] * unit[opposite + 2];
-    if (cos > (facetNames[f] === facetNames[g] ? SMOOTH_COS : FLAT_COS)) continue;
+    if (cos > leastCos(f, g)) continue;
     for (const v of [a, b]) for (let k = 0; k < 3; k++) edges.push(p[3 * v + k] - centre[k]);
   }
   return { centre, positions, normals, edges: Float32Array.from(edges) };

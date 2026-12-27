@@ -1,6 +1,8 @@
 import { computed, effect, signal } from '@preact/signals';
 import type { PlaneName, SketchConstraint, SketchFeature, Vec2 } from '../core/doc/types.ts';
+import { type CornerOperation, type CornerRefusal, cornerAt, cutCorner } from '../core/sketch/corner.ts';
 import {
+  ARC_SEGMENTS,
   Drawing,
   drawArc,
   drawRectangle,
@@ -27,6 +29,7 @@ export type Refusal =
   | { why: 'conflicting'; ids: string[]; sketch: SketchFeature; asReference?: () => void }
   | { why: 'collapsed'; id: string; sketch: SketchFeature }
   | { why: 'invalid'; messages: string[] }
+  | { why: 'corner'; reason: CornerRefusal }
   | { why: 'held' | 'same-place' | 'read-only' };
 
 const editingId = signal<string | undefined>(undefined);
@@ -54,6 +57,16 @@ export const selection = computed(() => {
   const all = new Set([...(s?.entities ?? []), ...(s?.constraints ?? [])].map((e) => e.id));
   return picked.value.filter((id) => all.has(id));
 });
+/** The two curves that are selected as a corner, directly or by the point where they meet. */
+export const corner = computed(() => {
+  const s = activeSketch.value;
+  return s && !readOnly.value ? cornerAt(s, selection.value) : undefined;
+});
+const cutting = signal<{ type: CornerOperation['type']; size: number } | undefined>(undefined);
+/** The round or bevel whose size is being asked for. */
+export const cornerForm = computed(
+  () => cutting.value && corner.value && { ...cutting.value, lines: corner.value },
+);
 /** Points of an unfinished line, circle, arc or rectangle. */
 const started = signal<Spot[]>([]);
 export const spots = computed(() => {
@@ -69,6 +82,7 @@ export const editedDimension = signal<string | undefined>(undefined);
 export const refusal = signal<Refusal | undefined>(undefined);
 
 function reset(): void {
+  cutting.value = undefined;
   tool.value = 'select';
   picked.value = [];
   started.value = [];
@@ -96,6 +110,7 @@ export function finishSketch(): void {
 
 export function chooseTool(next: Tool): void {
   tool.value = next;
+  cutting.value = undefined;
   started.value = [];
   editedDimension.value = undefined;
   if (next !== 'select') picked.value = [];
@@ -105,16 +120,19 @@ export function chooseTool(next: Tool): void {
 export function stepBack(): void {
   refusal.value = undefined;
   if (editedDimension.value) editedDimension.value = undefined;
+  else if (cornerForm.value) cutting.value = undefined;
   else if (spots.value.length > 0) started.value = [];
   else if (tool.value !== 'select') tool.value = 'select';
   else picked.value = [];
 }
 
 export function select(ids: string[]): void {
+  cutting.value = undefined;
   picked.value = ids;
 }
 
 export function togglePicked(id: string): void {
+  cutting.value = undefined;
   picked.value = selection.value.includes(id)
     ? selection.value.filter((p) => p !== id)
     : [...selection.value, id];
@@ -329,6 +347,40 @@ export function setDriving(k: SketchConstraint, driving: boolean): void {
     if (driving && formOf(type).value === 'positive' && !(measured! > 1e-9)) return { why: 'same-place' };
     return apply(withConstraint(s, k.id, { driving, ...value }));
   });
+}
+
+// ---- corners ----
+
+const operation = (type: CornerOperation['type'], lines: [string, string], size: number): CornerOperation =>
+  type === 'fillet' ? { type, lines, r: size, segments: ARC_SEGMENTS } : { type, lines, d: size };
+
+/** Asks for the size, starting with one that fits. When the corner itself is the trouble, says so at once. */
+export function startCorner(type: CornerOperation['type']): void {
+  const [s, lines] = [activeSketch.value, corner.value];
+  if (!s || !lines) return;
+  const reasonAt = (size: number) => {
+    const result = cutCorner(s, operation(type, lines, size));
+    return 'refused' in result ? result.refused : undefined;
+  };
+  const size = [5, 2, 1, 0.5, 0.2, 0.1].find((size) => reasonAt(size) !== 'size') ?? 1;
+  const reason = reasonAt(size);
+  const hopeless = reason !== undefined && reason !== 'size';
+  refusal.value = hopeless ? { why: 'corner', reason } : undefined;
+  cutting.value = hopeless ? undefined : { type, size };
+}
+
+export function cancelCorner(): void {
+  cutting.value = undefined;
+  refusal.value = undefined;
+}
+
+/** Makes the arc or line and the constraints that hold it, as one step. */
+export function finishCorner(operation: CornerOperation): void {
+  const done = attempt((s) => {
+    const result = cutCorner(s, operation);
+    return 'refused' in result ? { why: 'corner', reason: result.refused } : store(result.sketch);
+  });
+  if (done) select([]);
 }
 
 // ---- the rest ----

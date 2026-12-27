@@ -22,6 +22,8 @@ export interface ControlTarget {
   pan(dx: number, dy: number): void;
   zoom(factor: number, x: number, y: number): void;
   fit(): void;
+  /** A click or tap without a drag. */
+  tap(x: number, y: number): void;
   guest?: Guest;
 }
 
@@ -135,8 +137,9 @@ export function attachControls(el: HTMLElement, view: ControlTarget): void {
       return;
     }
     const middle = e.pointerType === 'mouse' && e.button === 1;
-    if (e.pointerType === 'mouse' && !middle) return;
     const p = at(e);
+    if (single && isPlain(e)) view.tap(p.x, p.y);
+    if (e.pointerType === 'mouse' && !middle) return;
     const near = Math.hypot(p.x - lastTap.x, p.y - lastTap.y) < DOUBLE_DISTANCE;
     const isDouble = near && e.timeStamp - lastTap.time < DOUBLE_MS;
     lastTap = isDouble ? { time: -Infinity, x: 0, y: 0 } : { time: e.timeStamp, ...p };

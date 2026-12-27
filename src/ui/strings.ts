@@ -1,4 +1,7 @@
+import type { ChoiceProblem, PlaceName } from '../app/rims.ts';
 import type { FeatureType, SketchEntity } from '../core/doc/types.ts';
+import type { RimFault } from '../core/errors.ts';
+import type { CornerRefusal } from '../core/sketch/corner.ts';
 import type { ConstraintType } from '../core/sketch/forms.ts';
 
 /** Every text the interface shows, in one place. Messages about the document itself come from core. */
@@ -66,7 +69,7 @@ export const S = {
     arc: ['Set the centre.', 'Set the start.', 'Set the end. Arcs run counter-clockwise.'],
     point: ['Set a point.', '', ''],
   },
-  selectHint: 'Click points and lines to constrain them, or drag them.',
+  selectHint: 'Click points and lines to constrain them, or drag them. A corner can be rounded or bevelled.',
   construction: 'Construction',
   constructionHint: 'Helps with constraints but is not part of the outline',
   snap: 'Snap',
@@ -127,6 +130,19 @@ export const S = {
     'read-only':
       'This sketch has a constraint of a kind this app does not know. Delete it to edit the sketch.',
   },
+  roundCorner: 'Round corner',
+  bevelCorner: 'Bevel corner',
+  alongLine: (line: string) => `Along ${line}`,
+  cancel: 'Cancel',
+  cornerRefusals: {
+    locked: 'This sketch has a constraint of a kind this app does not know. Delete it to edit the sketch.',
+    unsolved: 'The constraints of the sketch are not all met yet. Put that right first.',
+    corner:
+      'This corner cannot be rounded or bevelled. It must be one where exactly two straight lines of the outline end, and nothing else.',
+    angle: 'The two lines run straight on, so there is no corner to round or bevel.',
+    size: 'That size does not fit: each line must be longer than what the corner takes from it.',
+    tangent: 'One of the lines is held tangent at this corner. Delete that constraint first.',
+  } satisfies Record<CornerRefusal, string>,
   deleteLast: 'Delete last step',
   result: 'result',
   resultHint: 'This step is what is shown, saved as root and exported',
@@ -146,6 +162,56 @@ export const S = {
     subtract: 'Subtract',
     intersect: 'Intersect',
   } satisfies Record<FeatureType, string>,
+  edges: 'Edges',
+  where: 'Where',
+  places: {
+    top: 'Top end',
+    bottom: 'Bottom end',
+    mouth: 'Opening at the sketch, for a solid that cuts',
+    foot: 'Foot at the sketch, for a solid to join',
+    opening: 'Opening of the pocket',
+    floor: 'Floor of the pocket',
+    'boss-foot': 'Foot, where it meets the part',
+  } satisfies Record<PlaceName, string>,
+  whichEdges: 'Which edges',
+  edgeModes: { all: 'All the way round', loops: 'Chosen outlines', sides: 'Single edges' },
+  wholeOutline: 'It goes all the way round.',
+  outline: (n: number) => `Outline ${n}`,
+  hole: (n: number) => `Hole ${n}`,
+  boxSides: { 'x+': 'Right, X+', 'x-': 'Left, X-', 'y+': 'Back, Y+', 'y-': 'Front, Y-' },
+  extrudeSide: (n: number, from: string, to: string) => `Edge ${n}, from ${from} to ${to}`,
+  lostEdge: 'An edge that is gone',
+  pickEdges: 'Choose in the view',
+  pickHint: 'Tap a wall to choose its edge, or an end.',
+  pickDone: 'Done',
+  choiceProblems: {
+    'need-one': 'At least one edge must stay chosen. To have none, delete this round or bevel.',
+    'only-one': 'This outline has only one edge, and it is chosen.',
+    elsewhere: 'That face belongs to another step. Its edges are chosen there.',
+    'not-here': 'That end cannot be chosen here.',
+  } satisfies Record<ChoiceProblem, string>,
+  bevelIn: 'Into the end',
+  bevelAlong: 'Along the wall',
+  and: ' and ',
+  rimBroken: 'This could not be made.',
+  rimFaults: {
+    lost: () =>
+      'An edge it was on is not part of the outline any more. Take it off the list, or go all the way round.',
+    taken: () =>
+      'The same outline already has a round or bevel at this end. Change that one, or choose another place or other outlines.',
+    wall: () => 'Too large: no straight wall would be left. Make it smaller, or the solid thicker.',
+    'runs-on': (edges) =>
+      `This cannot stop at the end of ${edges}, because the outline runs smoothly on from there. Choose the next edge as well, or go all the way round.`,
+    'used-up': (edges) => `Too large: nothing would be left of ${edges}. Make it smaller.`,
+    contact: (edges) => `Too large: the outline would run into itself at ${edges}. Make it smaller.`,
+    passed: () => 'Too large: one outline would move right past another. Make it smaller.',
+  } satisfies Record<RimFault['why'], (edges: string) => string>,
+  noRims:
+    'The edges of this step cannot be rounded or bevelled, nor can those where solids meet. Do it on the box, cylinder, extrude, pad or pocket it is made of.',
+  noRimsSphere: 'A sphere has no edges to round or bevel.',
+  uprightInSketch: 'Upright edges are rounded in the sketch, at its corners.',
+  uprightNeedsPad:
+    'This is for the edges at the ends. Upright edges can only be rounded on a pad, at the corners of its sketch.',
   size: { x: 'Size X', y: 'Size Y', z: 'Size Z' },
   radius: 'Radius',
   height: 'Height',
@@ -187,6 +253,7 @@ export const S = {
     ['In a sketch: tools', 'V select, L line, R rectangle, C circle, A arc, P point, X construction'],
     ['In a sketch: end a chain, a tool, a selection', 'Escape'],
     ['In a sketch: delete the selection', 'Delete'],
+    ['Choosing edges in the view: end', 'Escape'],
     ['This help', '?'],
   ],
   aboutText:

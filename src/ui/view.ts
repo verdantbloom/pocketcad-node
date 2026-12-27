@@ -11,6 +11,8 @@ export interface ViewCommands {
   gridStep: number;
   guest?: Guest;
   onPicture?: () => void;
+  /** A click or tap: the number of the triangle under it, or undefined beside the solid. */
+  onTap?: (triangle: number | undefined) => void;
   picture(): Picture | undefined;
   face(facing: Facing | undefined): void;
   fit(): void;

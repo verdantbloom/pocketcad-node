@@ -176,3 +176,15 @@ test('an open mesh is not written as STL', () => {
   const { positions, triangles } = result!.solid;
   expect(() => writeStl({ positions, triangles: triangles.slice(3) })).toThrow(/not closed/);
 });
+
+test('the steps of a round are not drawn as edges, but its borders are', () => {
+  const edgesWith = (segments: number) => {
+    const round = { id: 'r', type: 'round', input: 'a', at: 'top', r: 2, segments };
+    const d = parseDocument(JSON.stringify(raw([a, round], { version: 2, requires: ['rims'] })));
+    const { solid, bbox } = new Evaluator(kernel).evaluate(d).result!;
+    return displayMesh(solid, bbox).edges.length / 6;
+  };
+  // 4 around each of the bottom, the start and the end of the round, 4 upright, and 4 mitres in steps.
+  expect(edgesWith(4)).toBe(16 + 4 * 4);
+  expect(edgesWith(8)).toBe(16 + 4 * 8);
+});

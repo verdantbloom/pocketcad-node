@@ -18,6 +18,7 @@ declare global {
       camera(): Camera;
       document(): unknown;
       onScreen(x: number, y: number): { x: number; y: number } | undefined;
+      modelOnScreen(x: number, y: number, z: number): { x: number; y: number } | undefined;
       geometry(): { rebuild?: { milliseconds: number; result?: { volume: number } } };
     };
   }

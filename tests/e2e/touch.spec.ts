@@ -17,6 +17,8 @@ test('phone: one finger turns, two fingers pinch and move, double tap fits', asy
     });
   const camera = () => page.evaluate(() => window.__pocketcad.camera());
 
+  // The status bar has just got its numbers, which can change the height of the view and fit it again.
+  await page.waitForTimeout(300);
   const start = await camera();
   await send('touchStart', [195, 350]);
   for (let i = 1; i <= 5; i++) await send('touchMove', [195 + 15 * i, 350]);
@@ -103,7 +105,13 @@ test('phone: a sketch is drawn, moved, constrained and padded with fingers', asy
   await expect.poll(async () => (await at(0, 0)).x).toBeCloseTo(corner.x + 30, 1);
   expect(await document()).toEqual(before);
 
+  // Chrome sometimes takes a tap right after a two-finger gesture for a part of it.
+  await page.waitForTimeout(500);
   await page.getByRole('button', { name: 'Select', exact: true }).tap();
+  await expect(page.getByRole('button', { name: 'Select', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
   await drag([30, 30], [40, 20]);
   await dof(2);
   const moved = (await document()).features.at(-1)!;

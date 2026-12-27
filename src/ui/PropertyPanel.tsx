@@ -13,6 +13,7 @@ import {
 import { typeName } from './FeatureList.tsx';
 import { Group, NumberField, parseNumber, SelectField, TextField } from './fields.tsx';
 import { PadForm } from './PadForm.tsx';
+import { RimFields, RimSection } from './Rims.tsx';
 import { S } from './strings.ts';
 
 function edit(f: Feature, fields: Record<string, unknown>): string[] {
@@ -215,7 +216,7 @@ function Fields(props: { f: Feature }) {
       );
     case 'round':
     case 'bevel':
-      return null;
+      return <RimFields rim={f} />;
     default: {
       const parts = partsOf(doc.value, f);
       if (!parts) return <Inputs f={f} />;
@@ -248,6 +249,7 @@ export function PropertyPanel() {
         <small>{typeName(f)}</small>
       </h3>
       <Fields f={f} />
+      <RimSection f={f} />
       {doc.value.root === f.id ? (
         <p class="hint">{S.isRoot}</p>
       ) : (

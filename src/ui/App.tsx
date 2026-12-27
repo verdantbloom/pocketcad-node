@@ -4,6 +4,7 @@ import { useEffect, useRef } from 'preact/hooks';
 import { feedbackIsOpen, openFeedback } from '../app/feedback.ts';
 import { chooseFile, exportStl, save, startNew } from '../app/files.ts';
 import { geometry } from '../app/geometry.ts';
+import { picking, stopPicking, tapFace } from '../app/rims.ts';
 import {
   activeSketch,
   chooseTool,
@@ -15,11 +16,13 @@ import {
   type Tool,
 } from '../app/sketch.ts';
 import { canRedo, canUndo, changed, doc, notice, redo, renameDocument, undo } from '../app/store.ts';
+import { findFeature } from '../core/doc/edit.ts';
 import { boundsOf } from '../core/sketch/pick.ts';
 import { FeatureList } from './FeatureList.tsx';
 import { short } from './format.ts';
 import { PropertyPanel } from './PropertyPanel.tsx';
 import { Quoted } from './Quoted.tsx';
+import { PickBar, rimFault } from './Rims.tsx';
 import { ChoiceBar, RefusalMessage, ToolBar } from './sketch/Bars.tsx';
 import { Drawing } from './sketch/Drawing.tsx';
 import { SketchPanel } from './sketch/Panel.tsx';
@@ -97,6 +100,23 @@ export function followSketch(view: ViewCommands): void {
   });
 }
 
+/** Takes taps on the solid while edges are chosen, and gets the panels of a phone out of the way. */
+export function followPicking(view: ViewCommands): void {
+  view.onTap = (triangle) => {
+    const g = geometry.value;
+    const result = g.state === 'ready' && !g.busy ? g.rebuild?.result : undefined;
+    if (triangle !== undefined && result) tapFace(result.faces[result.facetOfTriangle[triangle]]);
+  };
+  let was = false;
+  effect(() => {
+    const now = picking.value !== undefined;
+    if (now === was) return;
+    was = now;
+    view.element.classList.toggle('picking', now);
+    sheet.value = now ? 'none' : 'properties';
+  });
+}
+
 export function handleKeys(view: ViewCommands | undefined): void {
   window.addEventListener('keydown', (e) => {
     if (feedbackIsOpen()) return;
@@ -120,6 +140,7 @@ export function handleKeys(view: ViewCommands | undefined): void {
     }
     if (e.altKey || (e.target as Element).closest?.('input, textarea, select, dialog')) return;
     if (activeSketch.value && sketchKey(e.key)) return;
+    if (e.key === 'Escape' && picking.value) stopPicking();
     if (e.key === '?') dialog.value = 'help';
     else if (e.key === 'f' || e.key === 'F') view?.fit();
     else if (VIEW_KEYS[e.key]) view?.setView(VIEW_KEYS[e.key]);
@@ -293,11 +314,15 @@ function Messages() {
       )}
       {problems.length > 0 && (
         <div class="message" role="alert" data-testid="problems">
-          {problems.map((d) => (
-            <p key={d.message}>
-              <Quoted text={d.message} />
-            </p>
-          ))}
+          {problems.map((d) => {
+            const plain = rimFault(d);
+            const type = findFeature(doc.value, d.featureId ?? '')?.type;
+            return (
+              <p key={d.message}>
+                {plain && type ? `${S.types[type]}: ${plain}` : <Quoted text={d.message} />}
+              </p>
+            );
+          })}
         </div>
       )}
     </div>
@@ -397,6 +422,7 @@ export function App(props: { view?: ViewCommands }) {
           <Messages />
         </div>
         <ChoiceBar />
+        {!activeSketch.value && <PickBar />}
       </main>
       <section class="panel right" aria-label={S.properties}>
         <h2>{S.properties}</h2>

@@ -117,6 +117,11 @@ export function addPad(sketch: string, size: { h: number; h2: number }, use: Pad
   return [];
 }
 
+/** Shows the document with a new round or bevel in it. `select` is the step to stay at instead of the new one. */
+export function insertRim(added: { doc: PcadDocument; id: string }, select = added.id): void {
+  change(added.doc, select);
+}
+
 export function deleteFeature(id: string): void {
   change(withoutFeature(doc.value, id) ?? doc.value);
 }

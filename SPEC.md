@@ -970,4 +970,23 @@ redo for the whole document. Where it differs from the text above:
   file, and one step in the app.
 - Constraints are described by kind and number, such as "line 2", not by id. The picture in a feedback report is
   public, and names out of the file stay out of it.
-- Not in this part: revolve, a sketch on a face, trim, fillets in a sketch, splines.
+- Not in this part: revolve, a sketch on a face, trim, splines.
+
+### Rounded and bevelled edges as built (part of M3)
+
+Done: the features `round` and `bevel` (capability `rims`) and the corner operation on sketches, both as in the
+shared SPEC.md.
+
+- `core/geom/rims.ts` builds the prism and all its rims as one stack of sections, without a boolean, and gives each
+  end its own triangles. The kernel only sees the finished mesh.
+- `core/sketch/corner.ts` rounds or bevels a corner. No old point moves, so nothing has to be solved.
+- `E_RIM` and `E_BROKEN_REF` come from evaluation. Such files open and stay editable. Their diagnostics also carry
+  what is wrong as data (`rim`), from which the interface makes its own words.
+- `atLowestVersion` lists exactly the capabilities in use in `requires`, whichever way a document was changed.
+- A new round or bevel on a pocket or joined pad goes on the pad, before the boolean. The pad, its rims and the
+  boolean are one step in the app. On other solids each rim is a step of its own.
+- The kernel's result keeps, for each face, the step and the name it comes from. Tapping a wall in the view uses
+  that, and the faces of the selected round or bevel stand out. This is not yet a selection of faces in general.
+- A new rim takes the first free place, all outlines, and the largest of 2, 1, 0.5, 0.2 and 0.1 mm that fits.
+- Not in this part: edges made by a boolean, edges after a transform, ball corners, and different sizes on edges
+  that meet. The shared format leaves these out.

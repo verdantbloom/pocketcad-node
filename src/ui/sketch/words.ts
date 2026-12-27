@@ -50,6 +50,8 @@ export function explain(r: Refusal): { title: string; lines: string[] } {
       return { title: S.refusal.collapsed(nameOf(r.sketch, r.id)), lines: [] };
     case 'invalid':
       return { title: S.refusal.invalid, lines: r.messages };
+    case 'corner':
+      return { title: S.cornerRefusals[r.reason], lines: [] };
     default:
       return { title: S.refusal[r.why], lines: [] };
   }

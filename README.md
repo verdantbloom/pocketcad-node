@@ -5,8 +5,8 @@ Parametric CAD (FreeCAD-style): TypeScript in the browser. Part of [pocketcad](h
 Try it: https://cad.verdantbloom.bar
 
 Status: milestone M0 and the first part of M2. The app opens, edits and saves version 1 and 2 `.pcad` documents
-and exports binary STL. It has the eight solid features, constrained 2D sketches with pad and pocket, and undo.
-Not there yet: revolve, sketches on a face, parameters, fillets, STEP (see [SPEC.md](SPEC.md)).
+and exports binary STL. It has the eight solid features, constrained 2D sketches with pad and pocket, rounded and
+bevelled edges, and undo. Not there yet: revolve, sketches on a face, parameters, STEP (see [SPEC.md](SPEC.md)).
 
 ## Sketch, pad, pocket
 
@@ -22,6 +22,21 @@ Not there yet: revolve, sketches on a face, parameters, fillets, STEP (see [SPEC
 
 The solver is our own, in plain TypeScript. A sketch with a constraint type from a newer version opens, but is
 read-only until that constraint is deleted.
+
+## Rounded and bevelled edges
+
+- **Upright edges** are corners of the sketch. With "Select", click two lines or the point where they meet, then
+  "Round corner" or "Bevel corner". It makes ordinary lines, arcs and constraints, so the size is a dimension like
+  any other.
+- **Edges at the ends** of a box, cylinder, extrude or pad: select the step, then "Round edges" or "Bevel edges".
+  They go all the way round unless you choose outlines or single edges, from the list or with "Choose in the
+  view" by tapping walls.
+- **Pockets and joined pads** have the same buttons. There the places are the opening and the floor of the pocket,
+  or the top of the pad and its foot where it meets the part.
+- A size that does not fit is kept, and the step says what is wrong. The solid is back as soon as it fits.
+
+Edges where two solids meet cannot be rounded, except the opening of a pocket and the foot of a joined pad. The same
+goes for spheres, and for solids that have been moved or combined: do the edges first.
 
 ## Run
 

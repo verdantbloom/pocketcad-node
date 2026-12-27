@@ -38,13 +38,15 @@ const api: GeometryWorker = {
     const mesh = result && displayMesh(result.solid, result.bbox);
     const milliseconds = performance.now() - start;
     if (!result || !mesh) return { diagnostics, blocked, milliseconds };
+    const { volume, bbox, faces } = result;
+    const { facetOfTriangle } = result.solid;
     const triangles = result.solid.triangles.length / 3;
     return transfer(
       {
         diagnostics,
         blocked,
         milliseconds,
-        result: { volume: result.volume, bbox: result.bbox, triangles, mesh },
+        result: { volume, bbox, triangles, mesh, faces, facetOfTriangle },
       },
       [mesh.positions.buffer, mesh.normals.buffer, mesh.edges.buffer],
     );
